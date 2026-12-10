@@ -135,7 +135,7 @@ function renderRows(items, limit=8) {
 }
 function pageShell(content) {
   const pending = state.transactions.filter(t => t.status === 'pending').length;
-  app.innerHTML = '<div class="app-shell"><aside class="sidebar"><a class="logo" href="#" data-page="dashboard"><span class="brand-mark small">F</span><span>Finanças<small>Pessoal e familiar</small></span></a><nav><button data-page="dashboard" class="' + (state.page==='dashboard'?'active':'') + '"><span>▦</span>Painel</button><button data-page="transactions" class="' + (state.page==='transactions'?'active':'') + '"><span>⇄</span>Lançamentos</button><div class="nav-label">VISÕES</div><button data-view="personal" class="' + (state.view==='personal'?'active':'') + '">' + viewIcons.personal + ' Pessoal</button><button data-view="business" class="' + (state.view==='business'?'active':'') + '">' + viewIcons.business + ' Negócios</button><button data-view="investments" class="' + (state.view==='investments'?'active':'') + '">' + viewIcons.investments + ' Investimentos</button><button data-page="review" class="review-link ' + (state.page==='review'?'active':'') + '"><span>◷</span>Revisão' + (pending ? '<b>'+pending+'</b>' : '') + '</button></nav><div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside><main class="main"><header class="topbar"><div><p class="eyebrow">SEU ESPAÇO FINANCEIRO</p><h1>' + (state.page==='dashboard'?labelView[state.view]:state.page==='transactions'?'Lançamentos':'Revisão pendente') + '</h1></div><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label></header><div id="notice" class="notice"></div>' + content + '</main></div>';
+  app.innerHTML = '<div class="app-shell"><aside class="sidebar"><a class="logo" href="#" data-page="dashboard"><span class="brand-mark small">F</span><span>Finanças<small>Pessoal e familiar</small></span></a><nav><button data-page="dashboard" class="' + (state.page==='dashboard'?'active':'') + '"><span>▦</span>Painel</button><button data-page="transactions" class="' + (state.page==='transactions'?'active':'') + '"><span>⇄</span>Lançamentos</button><div class="nav-label">VISÕES</div><button data-view="personal" class="' + (state.view==='personal'?'active':'') + '">' + viewIcons.personal + ' Pessoal</button><button data-view="business" class="' + (state.view==='business'?'active':'') + '">' + viewIcons.business + ' Negócios</button><button data-view="investments" class="' + (state.view==='investments'?'active':'') + '">' + viewIcons.investments + ' Investimentos</button><button data-page="review" class="review-link ' + (state.page==='review'?'active':'') + '"><span>◷</span>Revisão' + (pending ? '<b>'+pending+'</b>' : '') + '</button></nav><div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside><main class="main"><header class="topbar"><div><p class="eyebrow">SEU ESPAÇO FINANCEIRO</p><h1>' + (state.page==='dashboard'?labelView[state.view]:state.page==='transactions'?'Lançamentos':'Revisão pendente') + '</h1></div><div class="topbar-actions"><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label><button data-page="new-transaction" class="button primary">+ Novo lançamento</button></div></header><div id="notice" class="notice"></div>' + content + '</main></div>';
 }
 function renderDashboard() {
   const period = getPeriodItems(state.month);
@@ -156,6 +156,33 @@ function renderTransactions() {
   const rows = renderRows(items, items.length || 1);
   pageShell('<section class="panel table-panel"><div class="panel-heading"><div><h2>' + items.length + ' lançamentos</h2><p>' + escapeHtml(periodLabel(state.month)) + ' • ' + escapeHtml(labelView[state.view]) + '</p></div></div><div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição e categoria</th><th>Unidade</th><th>Situação</th><th class="right">Valor</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>');
 }
+function renderNewTransaction() {
+  const units = state.units.filter(u => u.reporting_view === state.view);
+  const categoryMap = new Map(state.categories.map(c => [c.id,c]));
+  const unitOptions = units.map(u => '<option value="' + escapeHtml(u.id) + '">' + escapeHtml(u.name) + '</option>').join('');
+  const categoryOptions = state.categories.filter(c => c.reporting_view === state.view).map(c => {
+    const parent = c.parent_category_id ? categoryMap.get(c.parent_category_id) : null;
+    return '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(parent ? parent.name + ' › ' + c.name : c.name) + '</option>';
+  }).join('');
+  const kinds = state.view === 'investments'
+    ? [['investment_income','Rendimento'],['investment_contribution','Aporte'],['investment_withdrawal','Resgate']]
+    : state.view === 'business'
+      ? [['income','Receita'],['expense','Despesa'],['business_withdrawal','Retirada do proprietário'],['reimbursement','Reembolso recebido']]
+      : [['income','Receita'],['expense','Despesa'],['reimbursement','Reembolso recebido']];
+  const kindOptions = kinds.map(([value,label]) => '<option value="' + value + '">' + label + '</option>').join('');
+  const content = '<section class="panel form-panel"><div class="panel-heading"><div><h2>Novo lançamento</h2><p>O registro será salvo nesta unidade e categoria.</p></div></div>' +
+    '<form id="transaction-form" class="transaction-form">' +
+    '<label>Unidade financeira<select name="financial_unit_id" required>' + unitOptions + '</select></label>' +
+    '<label>Tipo de movimentação<select name="movement_kind" required>' + kindOptions + '</select></label>' +
+    '<label>Data<input name="occurred_on" type="date" value="' + new Date().toISOString().slice(0,10) + '" required></label>' +
+    '<label>Descrição<input name="description" maxlength="240" required placeholder="Ex.: mercado, salário, rendimento"></label>' +
+    '<label>Valor (R$)<input name="amount" type="number" min="0.01" step="0.01" required placeholder="0,00"></label>' +
+    '<label>Categoria<select name="category_id" required><option value="" selected disabled>Escolha uma categoria</option>' + categoryOptions + '</select></label>' +
+    '<label class="full-field">Observação (opcional)<textarea name="note" rows="3" maxlength="1000" placeholder="Detalhes úteis para encontrar este lançamento depois"></textarea></label>' +
+    '<div class="form-actions full-field"><button type="button" class="button" data-page="dashboard">Cancelar</button><button type="submit" class="button primary">Salvar lançamento</button></div>' +
+    '</form></section>';
+  pageShell(content);
+}
 function renderReview() {
   const items = state.transactions.filter(t => t.status==='pending' && inSelectedView(t));
   const rows = items.map(t => {
@@ -168,6 +195,7 @@ function render() {
   if (!state.session) return renderLogin();
   if (!state.workspace) return;
   if (state.page === 'transactions') return renderTransactions();
+  if (state.page === 'new-transaction') return renderNewTransaction();
   if (state.page === 'review') return renderReview();
   return renderDashboard();
 }
@@ -178,7 +206,41 @@ async function startSession(session) {
   try { await loadData(); render(); }
   catch (error) { app.innerHTML='<main class="center-screen"><section class="login-card"><div class="brand-mark">F</div><h1>Não consegui carregar os dados</h1><p>' + escapeHtml(error.message || 'Confira a conexão e as permissões do Supabase.') + '</p><button id="retry" class="button primary">Tentar novamente</button><button id="sign-out" class="text-button">Sair</button></section></main>'; }
 }
-document.addEventListener('submit', event => { if (event.target.id==='login-form') signIn(event); });
+async function saveTransaction(event) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const kind = String(form.get('movement_kind'));
+  const direction = ['expense','investment_contribution','business_withdrawal'].includes(kind) ? 'outflow' : 'inflow';
+  const button = event.currentTarget.querySelector('button[type=submit]');
+  button.disabled = true; button.textContent = 'Salvando…';
+  const { error } = await supabase.rpc('create_financial_transaction', {
+    p_workspace_id: state.workspace.id,
+    p_financial_unit_id: form.get('financial_unit_id'),
+    p_occurred_on: form.get('occurred_on'),
+    p_description: String(form.get('description')).trim(),
+    p_amount: Number(form.get('amount')),
+    p_direction: direction,
+    p_movement_kind: kind,
+    p_category_id: form.get('category_id'),
+    p_note: String(form.get('note') || '').trim()
+  });
+  if (error) {
+    button.disabled = false; button.textContent = 'Salvar lançamento';
+    const message = error.code === 'PGRST202'
+      ? 'A função de gravação ainda não está instalada. Execute a migração SQL do repositório no Supabase.'
+      : 'Não foi possível salvar. Confira os dados e as permissões do Supabase.';
+    showMessage(message, 'error');
+    return;
+  }
+  state.month = String(form.get('occurred_on')).slice(0,7);
+  state.page = 'dashboard';
+  try { await loadData(); render(); showMessage('Lançamento salvo.', 'success'); }
+  catch { showMessage('Foi salvo, mas não consegui atualizar o painel. Atualize a página.', 'error'); }
+}
+document.addEventListener('submit', event => {
+  if (event.target.id==='login-form') signIn(event);
+  if (event.target.id==='transaction-form') saveTransaction(event);
+});
 document.addEventListener('click', async event => {
   const viewButton=event.target.closest('[data-view]');
   if (viewButton) { state.view=viewButton.dataset.view; state.page='dashboard'; if(state.view==='business'&&!state.unitCode) state.unitCode=state.units.find(u=>u.reporting_view==='business')?.code||''; render(); return; }
