@@ -30,8 +30,16 @@ async function signIn(event) {
   const form = new FormData(event.currentTarget);
   const button = event.currentTarget.querySelector('button[type=submit]');
   button.disabled = true; button.textContent = 'Entrando…';
-  const { error } = await supabase.auth.signInWithPassword({ email: form.get('email'), password: form.get('password') });
-  if (error) { renderLogin('Não foi possível entrar. Confira o e-mail e a senha.'); showMessage(error.message, 'error'); }
+  try {
+    const { error } = await supabase.auth.signInWithPassword({ email: form.get('email'), password: form.get('password') });
+    if (error) {
+      button.disabled = false; button.textContent = 'Entrar';
+      showMessage('Não foi possível entrar. Confira o e-mail e a senha.', 'error');
+    }
+  } catch {
+    button.disabled = false; button.textContent = 'Entrar';
+    showMessage('Não consegui conectar ao Supabase. Confira sua conexão e tente novamente.', 'error');
+  }
 }
 async function saveRecoveredPassword(event) {
   event.preventDefault();
