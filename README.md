@@ -14,9 +14,10 @@ Aplicação web privada para acompanhar finanças pessoais, negócios e investim
 
 1. Instale Node.js LTS.
 2. Copie `.env.example` para `.env.local`.
-3. Preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` com os valores públicos do projeto Supabase.
-4. Execute `npm install` e depois `npm run dev`.
-5. Acesse o endereço local exibido pelo Vite e entre com o usuário autorizado no Supabase.
+3. No Supabase SQL Editor, execute `supabase/migrations/202612100001_create_financial_transaction.sql` para habilitar o cadastro manual.
+4. Preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` com os valores públicos do projeto Supabase.
+5. Execute `npm install` e depois `npm run dev`.
+6. Acesse o endereço local exibido pelo Vite e entre com o usuário autorizado no Supabase.
 
 Nunca coloque senha de banco, `service_role` ou chave secreta em `.env.local` versionado, no navegador ou neste repositório. O `.env.local` fica ignorado pelo Git.
 
