@@ -2,7 +2,7 @@ import './styles.css';
 import { configReady, supabase } from './lib/supabase.js';
 
 const app = document.querySelector('#app');
-const state = { session: null, workspace: null, units: [], transactions: [], splits: [], categories: [], page: 'dashboard', view: 'personal', unitCode: '', month: '', editingCategory: null, importDraft: null, reviewLimit: 50, importBatches: [], importSourceRows: [] };
+const state = { session: null, workspace: null, units: [], transactions: [], splits: [], categories: [], page: 'dashboard', view: 'personal', unitCode: '', month: '', editingCategory: null, importDraft: null, reviewLimit: 50, importBatches: [], importSourceRows: [], passwordRecovery: false };
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const dateFmt = new Intl.DateTimeFormat('pt-BR');
 const escapeHtml = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,6 +22,9 @@ function renderConfigError() {
 function renderLogin(message='') {
   app.innerHTML = '<main class="center-screen"><section class="login-card"><div class="brand-mark">F</div><p class="eyebrow">FINANÇAS PESSOAIS E FAMILIARES</p><h1>Entre no seu espaço</h1><p class="muted">Acesso protegido pela sua conta do Supabase.</p><div id="notice" class="notice">' + escapeHtml(message) + '</div><form id="login-form"><label>E-mail<input name="email" type="email" autocomplete="username" required value="' + escapeHtml(import.meta.env.VITE_LOGIN_EMAIL || '') + '"></label><label>Senha<input name="password" type="password" autocomplete="current-password" required></label><button class="button primary wide" type="submit">Entrar</button></form><button id="reset-password" class="text-button">Esqueci minha senha</button></section></main>';
 }
+function renderPasswordRecovery(message='') {
+  app.innerHTML = '<main class="center-screen"><section class="login-card"><div class="brand-mark">F</div><p class="eyebrow">FINANÇAS PESSOAIS E FAMILIARES</p><h1>Crie uma nova senha</h1><p class="muted">Escolha uma senha com pelo menos 8 caracteres.</p><div id="notice" class="notice">' + escapeHtml(message) + '</div><form id="password-recovery-form"><label>Nova senha<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><label>Confirme a nova senha<input name="password_confirmation" type="password" autocomplete="new-password" minlength="8" required></label><button class="button primary wide" type="submit">Salvar nova senha</button></form></section></main>';
+}
 async function signIn(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
@@ -30,6 +33,22 @@ async function signIn(event) {
   const { error } = await supabase.auth.signInWithPassword({ email: form.get('email'), password: form.get('password') });
   if (error) { renderLogin('Não foi possível entrar. Confira o e-mail e a senha.'); showMessage(error.message, 'error'); }
 }
+async function saveRecoveredPassword(event) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const password = String(form.get('password') || '');
+  const confirmation = String(form.get('password_confirmation') || '');
+  if (password.length < 8) return showMessage('A senha precisa ter pelo menos 8 caracteres.', 'error');
+  if (password !== confirmation) return showMessage('As senhas não são iguais.', 'error');
+  const button = event.currentTarget.querySelector('button[type=submit]');
+  button.disabled = true; button.textContent = 'Salvando…';
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) { button.disabled = false; button.textContent = 'Salvar nova senha'; showMessage(error.message || 'Não foi possível atualizar a senha.', 'error'); return; }
+  state.passwordRecovery = false;
+  await startSession(state.session);
+  showMessage('Senha atualizada. Você já está conectado.', 'success');
+}
+
 async function loadAll(buildQuery) {
   const rows = [];
   for (let from=0; ; from+=1000) {
@@ -406,6 +425,7 @@ async function saveTransaction(event) {
 }
 document.addEventListener('submit', event => {
   if (event.target.id==='login-form') signIn(event);
+  if (event.target.id==='password-recovery-form') saveRecoveredPassword(event);
   if (event.target.id==='transaction-form') saveTransaction(event);
   if (event.target.id==='category-form') createCategory(event);
   if (event.target.matches('[data-edit-category-form]')) saveCategory(event);
@@ -433,8 +453,12 @@ document.addEventListener('click', async event => {
   if (event.target.closest('#reset-password')) {
     const email=document.querySelector('input[name=email]')?.value;
     if(!email) return showMessage('Informe seu e-mail primeiro.','error');
-    const {error}=await supabase.auth.resetPasswordForEmail(email);
-    showMessage(error ? 'Não foi possível enviar o link.' : 'Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha.',error?'error':'success');
+    const redirectTo = new URL(import.meta.env.BASE_URL, window.location.origin).toString();
+    const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo});
+    if(error){
+      const limited=String(error.message||'').toLowerCase().includes('rate limit');
+      showMessage(limited?'O Supabase atingiu o limite de e-mails. Aguarde o período de liberação antes de pedir outro link.':'Não foi possível enviar o link. Confira a URL permitida no Supabase.', 'error');
+    }else showMessage('Se o e-mail estiver cadastrado, você receberá um link para redefinir a senha.', 'success');
   }
 });
 document.addEventListener('change', event => {
@@ -444,6 +468,10 @@ document.addEventListener('change', event => {
 });
 if (!configReady) renderConfigError();
 else {
-  supabase.auth.onAuthStateChange((_event, session) => { if(session?.user?.id !== state.session?.user?.id) void startSession(session); });
-  supabase.auth.getSession().then(({data}) => startSession(data.session));
+  supabase.auth.onAuthStateChange((event, session) => {
+    if (event === 'PASSWORD_RECOVERY') { state.passwordRecovery = true; state.session = session; renderPasswordRecovery(); return; }
+    if (state.passwordRecovery) { state.session = session; return; }
+    if(session?.user?.id !== state.session?.user?.id) void startSession(session);
+  });
+  supabase.auth.getSession().then(({data}) => { if (!state.passwordRecovery) void startSession(data.session); });
 }
