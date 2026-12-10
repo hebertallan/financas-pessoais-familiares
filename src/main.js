@@ -21,6 +21,7 @@ function renderConfigError() {
 }
 function renderLogin(message='') {
   app.innerHTML = '<main class="center-screen"><section class="login-card"><div class="brand-mark">F</div><p class="eyebrow">FINANÇAS PESSOAIS E FAMILIARES</p><h1>Entre no seu espaço</h1><p class="muted">Acesso protegido pela sua conta do Supabase.</p><div id="notice" class="notice">' + escapeHtml(message) + '</div><form id="login-form"><label>E-mail<input name="email" type="email" autocomplete="username" required value="' + escapeHtml(import.meta.env.VITE_LOGIN_EMAIL || '') + '"></label><label>Senha<input name="password" type="password" autocomplete="current-password" required></label><button class="button primary wide" type="submit">Entrar</button></form><button id="reset-password" class="text-button">Esqueci minha senha</button></section></main>';
+  document.querySelector('#login-form')?.addEventListener('submit', signIn);
 }
 function renderPasswordRecovery(message='') {
   app.innerHTML = '<main class="center-screen"><section class="login-card"><div class="brand-mark">F</div><p class="eyebrow">FINANÇAS PESSOAIS E FAMILIARES</p><h1>Crie uma nova senha</h1><p class="muted">Escolha uma senha com pelo menos 8 caracteres.</p><div id="notice" class="notice">' + escapeHtml(message) + '</div><form id="password-recovery-form"><label>Nova senha<input name="password" type="password" autocomplete="new-password" minlength="8" required></label><label>Confirme a nova senha<input name="password_confirmation" type="password" autocomplete="new-password" minlength="8" required></label><button class="button primary wide" type="submit">Salvar nova senha</button></form></section></main>';
@@ -432,7 +433,6 @@ async function saveTransaction(event) {
   catch { showMessage('Foi salvo, mas não consegui atualizar o painel. Atualize a página.', 'error'); }
 }
 document.addEventListener('submit', event => {
-  if (event.target.id==='login-form') signIn(event);
   if (event.target.id==='password-recovery-form') saveRecoveredPassword(event);
   if (event.target.id==='transaction-form') saveTransaction(event);
   if (event.target.id==='category-form') createCategory(event);
