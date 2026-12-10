@@ -49,7 +49,7 @@ async function loadData() {
     supabase.from('financial_units').select('id,code,name,reporting_view').eq('workspace_id', workspace.id).order('name'),
     loadAll(() => supabase.from('financial_transactions').select('id,financial_unit_id,occurred_on,description,amount,direction,movement_kind,status').eq('workspace_id', workspace.id).order('occurred_on', { ascending: false })),
     loadAll(() => supabase.from('transaction_splits').select('transaction_id,financial_category_id,amount').eq('workspace_id', workspace.id)),
-    supabase.from('financial_categories').select('id,name,parent_category_id,reporting_view,nature,is_essential').eq('workspace_id', workspace.id).order('name')
+    supabase.from('financial_categories').select('id,name,parent_category_id,reporting_view,nature,is_essential,is_active').eq('workspace_id', workspace.id).order('name')
   ]);
   for (const result of [units, categories]) if (result.error) throw result.error;
   state.units = units.data || [];
