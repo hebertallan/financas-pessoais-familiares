@@ -2,7 +2,7 @@ import './styles.css';
 import { configReady, supabase } from './lib/supabase.js';
 
 const app = document.querySelector('#app');
-const state = { session: null, workspace: null, units: [], transactions: [], splits: [], categories: [], page: 'dashboard', view: 'personal', unitCode: '', month: '' };
+const state = { session: null, workspace: null, units: [], transactions: [], splits: [], categories: [], page: 'dashboard', view: 'personal', unitCode: '', month: '', editingCategory: null };
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const dateFmt = new Intl.DateTimeFormat('pt-BR');
 const escapeHtml = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -49,7 +49,7 @@ async function loadData() {
     supabase.from('financial_units').select('id,code,name,reporting_view').eq('workspace_id', workspace.id).order('name'),
     loadAll(() => supabase.from('financial_transactions').select('id,financial_unit_id,occurred_on,description,amount,direction,movement_kind,status').eq('workspace_id', workspace.id).order('occurred_on', { ascending: false })),
     loadAll(() => supabase.from('transaction_splits').select('transaction_id,financial_category_id,amount').eq('workspace_id', workspace.id)),
-    supabase.from('financial_categories').select('id,name,parent_category_id,reporting_view,nature,is_essential').eq('workspace_id', workspace.id).eq('is_active', true).order('name')
+    supabase.from('financial_categories').select('id,name,parent_category_id,reporting_view,nature,is_essential').eq('workspace_id', workspace.id).order('name')
   ]);
   for (const result of [units, categories]) if (result.error) throw result.error;
   state.units = units.data || [];
@@ -135,7 +135,8 @@ function renderRows(items, limit=8) {
 }
 function pageShell(content) {
   const pending = state.transactions.filter(t => t.status === 'pending').length;
-  app.innerHTML = '<div class="app-shell"><aside class="sidebar"><a class="logo" href="#" data-page="dashboard"><span class="brand-mark small">F</span><span>Finanças<small>Pessoal e familiar</small></span></a><nav><button data-page="dashboard" class="' + (state.page==='dashboard'?'active':'') + '"><span>▦</span>Painel</button><button data-page="transactions" class="' + (state.page==='transactions'?'active':'') + '"><span>⇄</span>Lançamentos</button><div class="nav-label">VISÕES</div><button data-view="personal" class="' + (state.view==='personal'?'active':'') + '">' + viewIcons.personal + ' Pessoal</button><button data-view="business" class="' + (state.view==='business'?'active':'') + '">' + viewIcons.business + ' Negócios</button><button data-view="investments" class="' + (state.view==='investments'?'active':'') + '">' + viewIcons.investments + ' Investimentos</button><button data-page="review" class="review-link ' + (state.page==='review'?'active':'') + '"><span>◷</span>Revisão' + (pending ? '<b>'+pending+'</b>' : '') + '</button></nav><div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside><main class="main"><header class="topbar"><div><p class="eyebrow">SEU ESPAÇO FINANCEIRO</p><h1>' + (state.page==='dashboard'?labelView[state.view]:state.page==='transactions'?'Lançamentos':'Revisão pendente') + '</h1></div><div class="topbar-actions"><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label><button data-page="new-transaction" class="button primary">+ Novo lançamento</button></div></header><div id="notice" class="notice"></div>' + content + '</main></div>';
+  const title = state.page === 'dashboard' ? labelView[state.view] : ({ transactions:'Lançamentos', review:'Revisão pendente', categories:'Categorias', 'new-transaction':'Novo lançamento' }[state.page] || 'Painel');
+  app.innerHTML = '<div class="app-shell"><aside class="sidebar"><a class="logo" href="#" data-page="dashboard"><span class="brand-mark small">F</span><span>Finanças<small>Pessoal e familiar</small></span></a><nav><button data-page="dashboard" class="' + (state.page==='dashboard'?'active':'') + '"><span>▦</span>Painel</button><button data-page="transactions" class="' + (state.page==='transactions'?'active':'') + '"><span>⇄</span>Lançamentos</button><button data-page="categories" class="' + (state.page==='categories'?'active':'') + '"><span>◫</span>Categorias</button><div class="nav-label">VISÕES</div><button data-view="personal" class="' + (state.view==='personal'?'active':'') + '">' + viewIcons.personal + ' Pessoal</button><button data-view="business" class="' + (state.view==='business'?'active':'') + '">' + viewIcons.business + ' Negócios</button><button data-view="investments" class="' + (state.view==='investments'?'active':'') + '">' + viewIcons.investments + ' Investimentos</button><button data-page="review" class="review-link ' + (state.page==='review'?'active':'') + '"><span>◷</span>Revisão' + (pending ? '<b>'+pending+'</b>' : '') + '</button></nav><div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside><main class="main"><header class="topbar"><div><p class="eyebrow">SEU ESPAÇO FINANCEIRO</p><h1>' + escapeHtml(title) + '</h1></div><div class="topbar-actions"><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label><button data-page="new-transaction" class="button primary">+ Novo lançamento</button></div></header><div id="notice" class="notice"></div>' + content + '</main></div>';
 }
 function renderDashboard() {
   const period = getPeriodItems(state.month);
@@ -156,11 +157,93 @@ function renderTransactions() {
   const rows = renderRows(items, items.length || 1);
   pageShell('<section class="panel table-panel"><div class="panel-heading"><div><h2>' + items.length + ' lançamentos</h2><p>' + escapeHtml(periodLabel(state.month)) + ' • ' + escapeHtml(labelView[state.view]) + '</p></div></div><div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição e categoria</th><th>Unidade</th><th>Situação</th><th class="right">Valor</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>');
 }
+function activeCategories(view) {
+  const byId = new Map(state.categories.map(c => [c.id,c]));
+  return state.categories.filter(c => c.reporting_view === view && c.is_active &&
+    (!c.parent_category_id || byId.get(c.parent_category_id)?.is_active));
+}
+function renderCategories() {
+  const viewNames = { personal:'Pessoal', business:'Negócios', investments:'Investimentos', informational:'Informativo familiar' };
+  const natureNames = { income:'Receita', expense:'Despesa', transfer:'Transferência', investment:'Investimento', reimbursement:'Reembolso', withdrawal:'Retirada', adjustment:'Ajuste', informational:'Informativo' };
+  const categoryById = new Map(state.categories.map(c => [c.id,c]));
+  const groups = Object.entries(viewNames).map(([view,label]) => {
+    const roots = state.categories.filter(c => c.reporting_view===view && !c.parent_category_id);
+    if (!roots.length) return '';
+    const rows = roots.map(parent => {
+      const children = state.categories.filter(c => c.parent_category_id===parent.id);
+      const edit = state.editingCategory===parent.id
+        ? '<form class="category-edit-form" data-edit-category-form="' + escapeHtml(parent.id) + '"><input name="name" required maxlength="120" value="' + escapeHtml(parent.name) + '"><button class="button primary" type="submit">Salvar</button><button class="button" type="button" data-cancel-edit>Cancelar</button></form>'
+        : '<div class="category-row"><div><strong>' + escapeHtml(parent.name) + '</strong><small>' + escapeHtml(natureNames[parent.nature] || parent.nature) + (parent.is_active ? '' : ' · Inativa') + '</small></div><div class="category-actions"><button class="text-button" data-edit-category="' + escapeHtml(parent.id) + '">Renomear</button><button class="text-button" data-toggle-category="' + escapeHtml(parent.id) + '">' + (parent.is_active ? 'Desativar' : 'Reativar') + '</button></div></div>';
+      const childRows = children.map(child => state.editingCategory===child.id
+        ? '<form class="category-edit-form child-edit" data-edit-category-form="' + escapeHtml(child.id) + '"><input name="name" required maxlength="120" value="' + escapeHtml(child.name) + '"><button class="button primary" type="submit">Salvar</button><button class="button" type="button" data-cancel-edit>Cancelar</button></form>'
+        : '<div class="category-row child-row"><div><strong>' + escapeHtml(child.name) + '</strong><small>' + escapeHtml(natureNames[child.nature] || child.nature) + (child.is_active ? '' : ' · Inativa') + '</small></div><div class="category-actions"><button class="text-button" data-edit-category="' + escapeHtml(child.id) + '">Renomear</button><button class="text-button" data-toggle-category="' + escapeHtml(child.id) + '">' + (child.is_active ? 'Desativar' : 'Reativar') + '</button></div></div>'
+      ).join('');
+      return '<section class="category-group"><div class="category-group-title">' + edit + '</div>' + childRows + '</section>';
+    }).join('');
+    return '<section class="category-view"><div class="category-view-title"><h2>' + label + '</h2><span>' + roots.length + ' grupos</span></div>' + rows + '</section>';
+  }).join('');
+  const parentOptions = state.categories.filter(c => !c.parent_category_id).map(c =>
+    '<option value="' + escapeHtml(c.id) + '">' + escapeHtml((viewNames[c.reporting_view] || c.reporting_view) + ' · ' + c.name) + '</option>'
+  ).join('');
+  const content = '<section class="panel category-create"><div class="panel-heading"><div><h2>Adicionar categoria</h2><p>As categorias são salvas no catálogo e mantêm os vínculos históricos.</p></div></div>' +
+    '<form id="category-form" class="category-form">' +
+    '<label>Nome<input name="name" required maxlength="120" placeholder="Ex.: Mercado"></label>' +
+    '<label>Visão<select name="reporting_view" required><option value="personal">Pessoal</option><option value="business">Negócios</option><option value="investments">Investimentos</option><option value="informational">Informativo familiar</option></select></label>' +
+    '<label>Natureza<select name="nature" required><option value="expense">Despesa</option><option value="income">Receita</option><option value="reimbursement">Reembolso</option><option value="investment">Investimento</option><option value="withdrawal">Retirada</option><option value="transfer">Transferência</option><option value="adjustment">Ajuste</option><option value="informational">Informativo</option></select></label>' +
+    '<label>Categoria principal (opcional)<select name="parent_category_id"><option value="">Criar como principal</option>' + parentOptions + '</select></label>' +
+    '<label>Essencialidade<select name="is_essential"><option value="">Não definir</option><option value="true">Essencial</option><option value="false">Pode ser reduzida</option></select></label>' +
+    '<div class="form-actions"><button class="button primary" type="submit">Adicionar ao catálogo</button></div></form></section>' +
+    '<div class="category-views">' + groups + '</div>';
+  pageShell(content);
+}
+async function createCategory(event) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const name = String(form.get('name')).trim();
+  const view = String(form.get('reporting_view'));
+  const nature = String(form.get('nature'));
+  const parentId = String(form.get('parent_category_id') || '');
+  const parent = parentId ? state.categories.find(c => c.id===parentId) : null;
+  if (parent && (parent.reporting_view!==view || parent.nature!==nature)) {
+    showMessage('A categoria principal precisa ter a mesma visão e natureza.', 'error');
+    return;
+  }
+  const essential = String(form.get('is_essential') || '');
+  const bytes = crypto.randomUUID ? crypto.randomUUID().replaceAll('-','') : Date.now().toString(16)+Math.random().toString(16).slice(2);
+  const { error } = await supabase.from('financial_categories').insert({
+    workspace_id: state.workspace.id,
+    parent_category_id: parentId || null,
+    code: 'custom_' + bytes,
+    name,
+    reporting_view: view,
+    nature,
+    is_essential: essential==='' ? null : essential==='true',
+    is_active: true
+  });
+  if (error) { showMessage('Não foi possível adicionar a categoria. Confira se já existe e se você tem acesso de edição.', 'error'); return; }
+  await loadData(); state.page='categories'; render(); showMessage('Categoria adicionada.', 'success');
+}
+async function saveCategory(event) {
+  event.preventDefault();
+  const form=event.currentTarget;
+  const id=form.dataset.editCategoryForm;
+  const name=String(new FormData(form).get('name')).trim();
+  const {error}=await supabase.from('financial_categories').update({name}).eq('workspace_id',state.workspace.id).eq('id',id);
+  if(error){showMessage('Não foi possível renomear esta categoria.','error');return;}
+  state.editingCategory=null; await loadData(); state.page='categories'; render(); showMessage('Nome da categoria atualizado.','success');
+}
+async function toggleCategory(id) {
+  const category=state.categories.find(c=>c.id===id);
+  if(!category)return;
+  const {error}=await supabase.from('financial_categories').update({is_active:!category.is_active}).eq('workspace_id',state.workspace.id).eq('id',id);
+  if(error){showMessage('Não foi possível alterar a situação desta categoria.','error');return;}
+  await loadData(); state.page='categories'; render(); showMessage(category.is_active?'Categoria desativada.':'Categoria reativada.','success');
+}
 function renderNewTransaction() {
   const units = state.units.filter(u => u.reporting_view === state.view);
   const categoryMap = new Map(state.categories.map(c => [c.id,c]));
   const unitOptions = units.map(u => '<option value="' + escapeHtml(u.id) + '">' + escapeHtml(u.name) + '</option>').join('');
-  const categoryOptions = state.categories.filter(c => c.reporting_view === state.view).map(c => {
+  const categoryOptions = activeCategories(state.view).map(c => {
     const parent = c.parent_category_id ? categoryMap.get(c.parent_category_id) : null;
     return '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(parent ? parent.name + ' › ' + c.name : c.name) + '</option>';
   }).join('');
@@ -196,6 +279,7 @@ function render() {
   if (!state.workspace) return;
   if (state.page === 'transactions') return renderTransactions();
   if (state.page === 'new-transaction') return renderNewTransaction();
+  if (state.page === 'categories') return renderCategories();
   if (state.page === 'review') return renderReview();
   return renderDashboard();
 }
@@ -240,6 +324,8 @@ async function saveTransaction(event) {
 document.addEventListener('submit', event => {
   if (event.target.id==='login-form') signIn(event);
   if (event.target.id==='transaction-form') saveTransaction(event);
+  if (event.target.id==='category-form') createCategory(event);
+  if (event.target.matches('[data-edit-category-form]')) saveCategory(event);
 });
 document.addEventListener('click', async event => {
   const viewButton=event.target.closest('[data-view]');
@@ -248,6 +334,12 @@ document.addEventListener('click', async event => {
   if (pageButton) { event.preventDefault(); state.page=pageButton.dataset.page; render(); return; }
   if (event.target.closest('#sign-out')) { await supabase.auth.signOut(); state.session=null; state.workspace=null; renderLogin(); return; }
   if (event.target.closest('#retry')) { await startSession(state.session); return; }
+  const cancelEdit=event.target.closest('[data-cancel-edit]');
+  if(cancelEdit){state.editingCategory=null;render();return;}
+  const editCategory=event.target.closest('[data-edit-category]');
+  if(editCategory){state.editingCategory=editCategory.dataset.editCategory;render();return;}
+  const toggle=event.target.closest('[data-toggle-category]');
+  if(toggle){await toggleCategory(toggle.dataset.toggleCategory);return;}
   if (event.target.closest('#reset-password')) {
     const email=document.querySelector('input[name=email]')?.value;
     if(!email) return showMessage('Informe seu e-mail primeiro.','error');
