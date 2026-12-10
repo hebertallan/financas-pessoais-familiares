@@ -142,6 +142,39 @@ function pageShell(content) {
   const title = state.page === 'dashboard' ? labelView[state.view] : ({ transactions:'Lançamentos', review:'Revisão pendente', categories:'Categorias', import:'Importar extrato', 'new-transaction':'Novo lançamento' }[state.page] || 'Painel');
   app.innerHTML = '<div class="app-shell"><aside class="sidebar"><a class="logo" href="#" data-page="dashboard"><span class="brand-mark small">F</span><span>Finanças<small>Pessoal e familiar</small></span></a><nav><button data-page="dashboard" class="' + (state.page==='dashboard'?'active':'') + '"><span>▦</span>Painel</button><button data-page="transactions" class="' + (state.page==='transactions'?'active':'') + '"><span>⇄</span>Lançamentos</button><button data-page="categories" class="' + (state.page==='categories'?'active':'') + '"><span>◫</span>Categorias</button><button data-page="import" class="' + (state.page==='import'?'active':'') + '"><span>⇧</span>Importar CSV</button><div class="nav-label">VISÕES</div><button data-view="personal" class="' + (state.view==='personal'?'active':'') + '">' + viewIcons.personal + ' Pessoal</button><button data-view="business" class="' + (state.view==='business'?'active':'') + '">' + viewIcons.business + ' Negócios</button><button data-view="investments" class="' + (state.view==='investments'?'active':'') + '">' + viewIcons.investments + ' Investimentos</button><button data-page="review" class="review-link ' + (state.page==='review'?'active':'') + '"><span>◷</span>Revisão' + (pending ? '<b>'+pending+'</b>' : '') + '</button></nav><div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside><main class="main"><header class="topbar"><div><p class="eyebrow">SEU ESPAÇO FINANCEIRO</p><h1>' + escapeHtml(title) + '</h1></div><div class="topbar-actions"><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label><button data-page="new-transaction" class="button primary">+ Novo lançamento</button></div></header><div id="notice" class="notice"></div>' + content + '</main></div>';
 }
+function renderSpendingBreakdown(items) {
+  if (state.view !== 'personal') return '';
+  const categories = new Map(state.categories.map(c => [c.id,c]));
+  const grouped = new Map();
+  const splitsByTransaction = new Map();
+  for (const split of state.splits) {
+    const list = splitsByTransaction.get(split.transaction_id) || [];
+    list.push(split);
+    splitsByTransaction.set(split.transaction_id,list);
+  }
+  let essential=0, adjustable=0, unclassified=0;
+  for (const tx of items) {
+    if (tx.status !== 'confirmed' || tx.movement_kind !== 'expense' || tx.direction !== 'outflow') continue;
+    for (const split of splitsByTransaction.get(tx.id) || []) {
+      const category = categories.get(split.financial_category_id);
+      if (!category) continue;
+      const root = category.parent_category_id ? categories.get(category.parent_category_id) : category;
+      if (!root) continue;
+      const value = Number(split.amount || 0);
+      const item = grouped.get(root.id) || {name:root.name,total:0};
+      item.total += value;
+      grouped.set(root.id,item);
+      const essentiality = category.is_essential ?? root.is_essential;
+      if (essentiality === true) essential += value;
+      else if (essentiality === false) adjustable += value;
+      else unclassified += value;
+    }
+  }
+  const rows = [...grouped.values()].sort((a,b)=>b.total-a.total);
+  const max = Math.max(1,...rows.map(x=>x.total));
+  const rowHtml = rows.slice(0,6).map(x=>'<div class="spending-row"><div class="spending-label"><strong>'+escapeHtml(x.name)+'</strong><span>'+money.format(x.total)+'</span></div><div class="spending-track"><i style="width:'+Math.max(2,x.total/max*100)+'%"></i></div></div>').join('');
+  return '<section class="panel spending-panel"><div class="panel-heading"><div><h2>Gastos por categoria</h2><p>Despesas confirmadas · '+escapeHtml(periodLabel(state.month))+'</p></div></div>'+(rowHtml?'<div class="spending-content"><div class="spending-list">'+rowHtml+'</div><div class="essentiality-summary"><span><i class="essential-dot"></i><b>Essenciais</b><strong>'+money.format(essential)+'</strong></span><span><i class="adjustable-dot"></i><b>Redutíveis</b><strong>'+money.format(adjustable)+'</strong></span><span><i class="unclassified-dot"></i><b>A classificar</b><strong>'+money.format(unclassified)+'</strong></span></div></div>':'<div class="empty">Ainda não há despesas confirmadas com categoria neste período.</div>')+'</section>';
+}
 function renderDashboard() {
   const period = getPeriodItems(state.month);
   const totals = totalsFor(period);
@@ -151,7 +184,7 @@ function renderDashboard() {
   const rows = period.filter(t => t.status === 'confirmed').slice(0,8);
   const content = (state.view==='business' ? '<div class="unit-filter"><span>Negócio</span><select id="unit-filter">' + unitOptions + '</select></div>' : '') +
     '<section class="metric-grid">' + cardList + '<article class="metric pending-card"><span>Aguardando revisão</span><strong>' + pending + '</strong><small>lançamentos pendentes neste mês</small></article></section>' +
-    '<section class="panel chart-panel"><div class="panel-heading"><div><h2>Movimento ao longo do tempo</h2><p>Últimos seis meses • valores confirmados</p></div><div class="legend"><span><i class="dot blue"></i>Receitas</span><span><i class="dot coral"></i>Despesas</span></div></div>' + renderBars() + '</section>' +
+    renderSpendingBreakdown(period) + '<section class="panel chart-panel"><div class="panel-heading"><div><h2>Movimento ao longo do tempo</h2><p>Últimos seis meses • valores confirmados</p></div><div class="legend"><span><i class="dot blue"></i>Receitas</span><span><i class="dot coral"></i>Despesas</span></div></div>' + renderBars() + '</section>' +
     '<section class="panel table-panel"><div class="panel-heading"><div><h2>Últimos lançamentos</h2><p>' + escapeHtml(periodLabel(state.month)) + '</p></div><button data-page="transactions" class="link-button">Ver todos →</button></div><div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição e categoria</th><th>Unidade</th><th>Situação</th><th class="right">Valor</th></tr></thead><tbody>' + renderRows(rows) + '</tbody></table></div></section>' +
     '<p class="report-note">Reembolsos, transferências, retiradas e ajustes não entram nas receitas ou despesas operacionais.</p>';
   pageShell(content);
