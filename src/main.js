@@ -234,10 +234,10 @@ function renderCategories() {
   const natureNames = { income:'Receita', expense:'Despesa', transfer:'Transferência', investment:'Investimento', reimbursement:'Reembolso', withdrawal:'Retirada', adjustment:'Ajuste', informational:'Informativo' };
   const categoryById = new Map(state.categories.map(c => [c.id,c]));
   const groups = Object.entries(viewNames).map(([view,label]) => {
-    const roots = state.categories.filter(c => c.reporting_view===view && !c.parent_category_id);
+    const roots = state.categories.filter(c => c.reporting_view===view && !c.parent_category_id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
     if (!roots.length) return '';
     const rows = roots.map(parent => {
-      const children = state.categories.filter(c => c.parent_category_id===parent.id);
+      const children = state.categories.filter(c => c.parent_category_id===parent.id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
       const edit = state.editingCategory===parent.id
         ? '<form class="category-edit-form" data-edit-category-form="' + escapeHtml(parent.id) + '"><input name="name" required maxlength="120" value="' + escapeHtml(parent.name) + '"><button class="button primary" type="submit">Salvar</button><button class="button" type="button" data-cancel-edit>Cancelar</button></form>'
         : '<div class="category-row"><div><strong>' + escapeHtml(parent.name) + '</strong><small>' + escapeHtml(natureNames[parent.nature] || parent.nature) + (parent.is_active ? '' : ' · Inativa') + '</small></div><div class="category-actions"><button class="text-button" data-edit-category="' + escapeHtml(parent.id) + '">Renomear</button><button class="text-button" data-toggle-category="' + escapeHtml(parent.id) + '">' + (parent.is_active ? 'Desativar' : 'Reativar') + '</button></div></div>';
