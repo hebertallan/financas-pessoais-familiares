@@ -209,9 +209,11 @@ function renderDashboard() {
   const pending = period.filter(t => t.status === 'pending').length;
   const unitOptions = state.units.filter(u => u.reporting_view === 'business').map(u => '<option value="' + escapeHtml(u.code) + '" ' + (u.code===state.unitCode?'selected':'') + '>' + escapeHtml(u.name) + '</option>').join('');
   const cardList = metricCards(totals).map(([title,value,kind]) => '<article class="metric"><span>' + escapeHtml(title) + '</span><strong class="' + kind + '">' + money.format(value) + '</strong><small>' + escapeHtml(periodLabel(state.month)) + '</small></article>').join('');
+  const yearTotals = totalsFor(getPeriodItems(state.month.slice(0,4)));
+  const yearBalance = yearTotals.income - yearTotals.expense;
   const rows = period.filter(t => t.status === 'confirmed').slice(0,8);
   const content = (state.view==='business' ? '<div class="unit-filter"><span>Negócio</span><select id="unit-filter">' + unitOptions + '</select></div>' : '') +
-    '<section class="metric-grid">' + cardList + '<article class="metric pending-card"><span>Aguardando revisão</span><strong>' + pending + '</strong><small>lançamentos pendentes neste mês</small></article></section>' +
+    '<section class="metric-grid">' + cardList + '<article class="metric"><span>Saldo acumulado no ano</span><strong class="result">' + money.format(yearBalance) + '</strong><small>Janeiro a ' + escapeHtml(periodLabel(state.month)) + '</small></article><article class="metric pending-card"><span>Aguardando revisão</span><strong>' + pending + '</strong><small>lançamentos pendentes neste mês</small></article></section>' +
     renderSpendingBreakdown(period) + '<section class="panel chart-panel"><div class="panel-heading"><div><h2>Movimento ao longo do tempo</h2><p>Últimos seis meses • valores confirmados</p></div><div class="legend"><span><i class="dot blue"></i>Receitas</span><span><i class="dot coral"></i>Despesas</span></div></div>' + renderBars() + '</section>' +
     '<section class="panel table-panel"><div class="panel-heading"><div><h2>Últimos lançamentos</h2><p>' + escapeHtml(periodLabel(state.month)) + '</p></div><button data-page="transactions" class="link-button">Ver todos →</button></div><div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição e categoria</th><th>Unidade</th><th>Situação</th><th class="right">Valor</th></tr></thead><tbody>' + renderRows(rows) + '</tbody></table></div></section>' +
     '<p class="report-note">Reembolsos, transferências, retiradas e ajustes não entram nas receitas ou despesas operacionais.</p>';
@@ -247,9 +249,12 @@ function renderCategories() {
     }).join('');
     return '<section class="category-view"><div class="category-view-title"><h2>' + label + '</h2><span>' + roots.length + ' grupos</span></div>' + rows + '</section>';
   }).join('');
-  const parentOptions = state.categories.filter(c => !c.parent_category_id).map(c =>
-    '<option value="' + escapeHtml(c.id) + '">' + escapeHtml((viewNames[c.reporting_view] || c.reporting_view) + ' · ' + c.name) + '</option>'
-  ).join('');
+  const parentOptions = Object.entries(viewNames).map(([view,label]) => {
+    const roots = state.categories.filter(c => c.reporting_view===view && !c.parent_category_id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+    if (!roots.length) return '';
+    const options = roots.map(root => '<option value="' + escapeHtml(root.id) + '">▾ ' + escapeHtml(root.name) + '</option>' + state.categories.filter(c => c.parent_category_id===root.id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(child => '<option value="" disabled>　↳ ' + escapeHtml(child.name) + '</option>').join('')).join('');
+    return '<optgroup label="' + escapeHtml(label) + '">' + options + '</optgroup>';
+  }).join('');
   const content = '<section class="panel category-create"><div class="panel-heading"><div><h2>Adicionar categoria</h2><p>As categorias são salvas no catálogo e mantêm os vínculos históricos.</p></div></div>' +
     '<form id="category-form" class="category-form">' +
     '<label>Nome<input name="name" required maxlength="120" placeholder="Ex.: Mercado"></label>' +
@@ -306,12 +311,8 @@ async function toggleCategory(id) {
 }
 function renderNewTransaction() {
   const units = state.units.filter(u => u.reporting_view === state.view);
-  const categoryMap = new Map(state.categories.map(c => [c.id,c]));
   const unitOptions = units.map(u => '<option value="' + escapeHtml(u.id) + '">' + escapeHtml(u.name) + '</option>').join('');
-  const categoryOptions = activeCategories(state.view).map(c => {
-    const parent = c.parent_category_id ? categoryMap.get(c.parent_category_id) : null;
-    return '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(parent ? parent.name + ' › ' + c.name : c.name) + '</option>';
-  }).join('');
+  const categoryOptions = state.categories.filter(c => c.reporting_view===state.view && !c.parent_category_id && c.is_active).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(root => '<optgroup label="' + escapeHtml(root.name) + '"><option value="' + escapeHtml(root.id) + '">▾ ' + escapeHtml(root.name) + '</option>' + state.categories.filter(c => c.parent_category_id===root.id && c.is_active).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(child => '<option value="' + escapeHtml(child.id) + '">　↳ ' + escapeHtml(child.name) + '</option>').join('') + '</optgroup>').join('');
   const kinds = state.view === 'investments'
     ? [['investment_income','Rendimento'],['investment_contribution','Aporte'],['investment_withdrawal','Resgate']]
     : state.view === 'business'
@@ -352,7 +353,7 @@ function renderImport(){
       const review=countsForBatch.pending?'<button class="text-button" data-review-batch="'+escapeHtml(batch.id)+'">Revisar '+countsForBatch.pending+' pendentes</button>':'';
       return '<article class="batch-card"><div class="batch-main"><div><strong>'+escapeHtml(batch.original_filename)+'</strong><small>'+escapeHtml(batch.source_name||'Importação')+' · '+period+' · '+rowCount+' lançamentos</small></div><span class="batch-status '+escapeHtml(batch.status)+'">'+escapeHtml(statusLabel[batch.status]||batch.status)+'</span></div><div class="batch-actions">'+download+review+'</div></article>';
     }).join('');
-    pageShell('<section class="panel import-panel"><div class="panel-heading"><div><h2>Importar extrato CSV ou TSV</h2><p>O arquivo original será guardado em armazenamento privado no Supabase.</p></div></div><label class="file-picker">Escolher arquivo<input id="import-file" type="file" accept=".csv,.tsv,.txt"></label><p class="report-note">Prévia processada no navegador; só envia após confirmação. PDF, OFX e Excel entram em outra etapa.</p></section><section class="panel import-history"><div class="panel-heading"><div><h2>Histórico de importações</h2><p>'+state.importBatches.length+' lotes registrados</p></div></div><div class="batch-list">'+(history||'<div class="empty">Nenhuma importação registrada.</div>')+'</div></section>');
+    pageShell('<section class="panel import-panel"><div class="panel-heading"><div><h2>Importar extrato CSV ou TSV</h2><p>O arquivo original será guardado em armazenamento privado no Supabase.</p></div></div><div class="import-tools"><label class="file-picker">Escolher arquivo<input id="import-file" type="file" accept=".csv,.tsv,.txt"></label><a class="button" href="data:text/csv;charset=utf-8,Data%3BDescri%C3%A7%C3%A3o%3BValor%0A" download="modelo_importacao.csv">Baixar arquivo base</a></div><p class="report-note">Use as colunas Data, Descrição e Valor; o sistema pergunta o formato e a unidade na importação. Prévia processada no navegador; só envia após confirmação. PDF, OFX e Excel entram em outra etapa.</p></section><section class="panel import-history"><div class="panel-heading"><div><h2>Histórico de importações</h2><p>'+state.importBatches.length+' lotes registrados</p></div></div><div class="batch-list">'+(history||'<div class="empty">Nenhuma importação registrada.</div>')+'</div></section>');
     return;
   }
   const units=state.units.filter(u=>u.reporting_view!=='informational').map(u=>'<option value="'+escapeHtml(u.id)+'" '+(u.id===d.unitId?'selected':'')+'>'+escapeHtml(u.name)+'</option>').join('');
@@ -377,11 +378,35 @@ function reviewMovementOptions(view,selected){
   const nature={income:'income',expense:'expense',reimbursement:'reimbursement',business_withdrawal:'withdrawal',investment_contribution:'investment',investment_withdrawal:'investment',investment_income:'investment',transfer:'transfer',adjustment:'adjustment',informational:'informational'};
   return options.filter(([kind])=>state.categories.some(c=>c.reporting_view===view&&c.nature===nature[kind]&&c.is_active)).map(([v,l])=>'<option value="'+v+'" '+(v===selected?'selected':'')+'>'+l+'</option>').join('');
 }
+function pendingEssentialityRows(){
+  if (state.view !== 'personal') return [];
+  const categories=new Map(state.categories.map(c=>[c.id,c]));
+  const totals=new Map();
+  for (const tx of getPeriodItems(state.month)) {
+    if (tx.status!=='confirmed'||tx.movement_kind!=='expense'||tx.direction!=='outflow') continue;
+    for (const split of state.splits.filter(x=>x.transaction_id===tx.id)) {
+      const category=categories.get(split.financial_category_id);
+      if (!category) continue;
+      const root=category.parent_category_id?categories.get(category.parent_category_id):category;
+      if ((category.is_essential ?? root?.is_essential) !== null && (category.is_essential ?? root?.is_essential) !== undefined) continue;
+      const current=totals.get(category.id)||{category,total:0}; current.total+=Number(split.amount||0); totals.set(category.id,current);
+    }
+  }
+  return [...totals.values()].sort((a,b)=>b.total-a.total);
+}
+async function setCategoryEssentiality(id,value){
+  const {error}=await supabase.from('financial_categories').update({is_essential:value}).eq('workspace_id',state.workspace.id).eq('id',id);
+  if(error){showMessage('Não foi possível atualizar a classificação da categoria.','error');return;}
+  await loadData();render();showMessage(value?'Categoria marcada como essencial.':'Categoria marcada como redutível.','success');
+}
 function renderReview(){
   const all=state.transactions.filter(t=>t.status==='pending'&&inSelectedView(t)),items=all.slice(0,state.reviewLimit);
+  const essentiality=pendingEssentialityRows();
+  const categoryById=new Map(state.categories.map(c=>[c.id,c]));
+  const essentialityItems=essentiality.map(({category,total})=>{const root=category.parent_category_id?categoryById.get(category.parent_category_id):null;const name=root?root.name+' › '+category.name:category.name;return '<article class="review-item essentiality-review"><div class="review-entry"><div><strong>'+escapeHtml(name)+'</strong><p>Gastos do mês sem definição de essencialidade · '+money.format(total)+'</p></div><span class="status pending">A classificar</span></div><div class="review-controls essentiality-controls"><button class="button" data-essential-category="'+escapeHtml(category.id)+'" data-essential-value="true">Essencial</button><button class="button" data-essential-category="'+escapeHtml(category.id)+'" data-essential-value="false">Redutível</button></div></article>';}).join('');
   const rows=items.map(t=>{const unit=unitFor(t),cats=unit?activeCategories(unit.reporting_view):[],opts=cats.map(x=>{const parent=x.parent_category_id?state.categories.find(p=>p.id===x.parent_category_id):null;return '<option value="'+escapeHtml(x.id)+'">'+escapeHtml(parent?parent.name+' › '+x.name:x.name)+'</option>';}).join('');return '<article class="review-item"><div class="review-entry"><div><strong>'+escapeHtml(t.description)+'</strong><p>'+formatDate(t.occurred_on)+' · '+escapeHtml(unit?.name||'—')+' · '+money.format(Number(t.amount))+'</p></div><span class="status pending">Pendente</span></div><div class="review-controls"><label>Tipo<select data-review-kind="'+escapeHtml(t.id)+'">'+reviewMovementOptions(unit?.reporting_view,t.movement_kind)+'</select></label><label>Categoria<select data-review-category="'+escapeHtml(t.id)+'"><option value="">Escolha uma categoria</option>'+opts+'</select></label><button class="button primary" data-approve-transaction="'+escapeHtml(t.id)+'">Confirmar</button></div></article>';}).join('');
   const more=all.length>items.length?'<div class="form-actions"><button id="more-review" class="button">Mostrar mais</button></div>':'';
-  pageShell('<section class="panel"><div class="panel-heading"><div><h2>'+all.length+' lançamentos precisam de revisão</h2><p>Escolha tipo e categoria antes de confirmar. Reembolsos ficam fora de receitas e faturamento.</p></div></div><div class="review-list">'+(rows||'<div class="empty">Nenhum item pendente nesta visão e período.</div>')+more+'</div></section>');
+  pageShell('<section class="panel"><div class="panel-heading"><div><h2>Classificação de categorias</h2><p>Defina se os gastos são essenciais ou podem ser reduzidos. A escolha vale para todos os lançamentos dessa categoria.</p></div></div><div class="review-list">'+(essentialityItems||'<div class="empty">Nenhuma categoria precisa dessa definição neste mês.</div>')+'</div></section><section class="panel"><div class="panel-heading"><div><h2>'+all.length+' lançamentos precisam de revisão</h2><p>Escolha tipo e categoria antes de confirmar. Reembolsos ficam fora de receitas e faturamento.</p></div></div><div class="review-list">'+(rows||'<div class="empty">Nenhum lançamento pendente nesta visão e período.</div>')+more+'</div></section>');
 }
 
 function render() {
@@ -451,6 +476,7 @@ document.addEventListener('click', async event => {
   const download=event.target.closest('[data-download-batch]'); if(download){await downloadBatch(download.dataset.downloadBatch);return;}
   const reviewBatch=event.target.closest('[data-review-batch]'); if(reviewBatch){await openBatchReview(reviewBatch.dataset.reviewBatch);return;}
   if (event.target.closest('#more-review')) { state.reviewLimit+=50; render(); return; }
+  const essentiality=event.target.closest('[data-essential-category]'); if(essentiality){await setCategoryEssentiality(essentiality.dataset.essentialCategory,essentiality.dataset.essentialValue==='true');return;}
   const approve=event.target.closest('[data-approve-transaction]'); if(approve){await approvePending(approve.dataset.approveTransaction);return;}
   const cancelEdit=event.target.closest('[data-cancel-edit]');
   if(cancelEdit){state.editingCategory=null;render();return;}
