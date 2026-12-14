@@ -2,13 +2,13 @@ import './styles.css';
 import { configReady, supabase } from './lib/supabase.js';
 
 const app = document.querySelector('#app');
-const state = { session: null, workspace: null, units: [], transactions: [], splits: [], categories: [], page: 'dashboard', view: 'personal', unitCode: '', month: '', editingCategory: null, importDraft: null, reviewLimit: 50, importBatches: [], importSourceRows: [], passwordRecovery: false };
+const state = { session: null, workspace: null, units: [], transactions: [], splits: [], categories: [], page: 'dashboard', view: 'personal', unitCode: '', month: '', editingCategory: null, importDraft: null, reviewLimit: 50, importBatches: [], importSourceRows: [], provisions: [], passwordRecovery: false };
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const dateFmt = new Intl.DateTimeFormat('pt-BR');
 const escapeHtml = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const formatDate = value => value ? dateFmt.format(new Date(value + 'T12:00:00')) : '—';
-const labelView = { personal: 'Pessoal', casinha: 'Casinha', investments: 'Investimentos' };
-const viewIcons = { personal: '◉', casinha: '⌂', investments: '⌁' };
+const labelView = { personal: 'Pessoal', casinha: 'Casinha', investments: 'Investimentos', informational: 'Daiane' };
+const viewIcons = { personal: '◉', casinha: '⌂', investments: '⌁', informational: '◎' };
 
 function showMessage(text, kind='info') {
   const node = document.querySelector('#notice');
@@ -68,6 +68,24 @@ async function loadAll(buildQuery) {
   }
   return rows;
 }
+async function loadTransactions(workspaceId) {
+  const columns = 'id,financial_unit_id,source_row_id,occurred_on,description,amount,direction,movement_kind,status';
+  try {
+    return await loadAll(() => supabase.from('financial_transactions').select(columns + ',payment_origin').eq('workspace_id', workspaceId).order('occurred_on', { ascending: false }));
+  } catch {
+    // Banco ainda sem a coluna payment_origin: histórico entra sem origem.
+    return loadAll(() => supabase.from('financial_transactions').select(columns).eq('workspace_id', workspaceId).order('occurred_on', { ascending: false }));
+  }
+}
+async function loadProvisions(workspaceId) {
+  try {
+    const { data, error } = await supabase.from('recurring_provisions')
+      .select('id,financial_unit_id,financial_category_id,description,expected_amount,direction,due_day,payment_origin,is_active,starts_on,ends_on')
+      .eq('workspace_id', workspaceId).eq('is_active', true).order('due_day', { ascending: true, nullsFirst: false });
+    if (error) return [];
+    return data || [];
+  } catch { return []; }
+}
 async function loadData() {
   const { data: workspace, error: workspaceError } = await supabase.from('financial_workspaces').select('id,name').limit(1).maybeSingle();
   if (workspaceError) throw workspaceError;
@@ -75,7 +93,7 @@ async function loadData() {
   state.workspace = workspace;
   const [units, transactions, splits, categories, batches, sourceRows] = await Promise.all([
     supabase.from('financial_units').select('id,code,name,reporting_view').eq('workspace_id', workspace.id).order('name'),
-    loadAll(() => supabase.from('financial_transactions').select('id,financial_unit_id,source_row_id,occurred_on,description,amount,direction,movement_kind,status').eq('workspace_id', workspace.id).order('occurred_on', { ascending: false })),
+    loadTransactions(workspace.id),
     loadAll(() => supabase.from('transaction_splits').select('transaction_id,financial_category_id,amount').eq('workspace_id', workspace.id)),
     supabase.from('financial_categories').select('id,name,parent_category_id,reporting_view,nature,is_essential,is_active').eq('workspace_id', workspace.id).order('name'),
     supabase.from('import_batches').select('id,original_filename,source_name,storage_object_path,period_start,period_end,status,imported_at,metadata').eq('workspace_id', workspace.id).order('imported_at',{ascending:false}),
@@ -88,6 +106,7 @@ async function loadData() {
   state.categories = categories.data || [];
   state.importBatches = batches.data || [];
   state.importSourceRows = sourceRows;
+  state.provisions = await loadProvisions(workspace.id);
   const latest = state.transactions[0]?.occurred_on;
   state.month ||= latest ? latest.slice(0,7) : new Date().toISOString().slice(0,7);
   if (!state.unitCode && state.view === 'casinha') state.unitCode = state.units.find(u => u.code === 'casinha')?.code || '';
@@ -110,8 +129,8 @@ function inSelectedView(t) {
 function isOperational(t) {
   return t.status === 'confirmed' && !['reimbursement','transfer','informational','adjustment','business_withdrawal','investment_contribution','investment_withdrawal','investment_income'].includes(t.movement_kind);
 }
-function totalsFor(items) {
-  if (state.view === 'investments') {
+function totalsFor(items, view = state.view) {
+  if (view === 'investments') {
     return items.reduce((a,t) => {
       if (t.status !== 'confirmed') return a;
       if (t.movement_kind === 'investment_income') a.income += Number(t.amount);
@@ -128,6 +147,9 @@ function totalsFor(items) {
   }, { income:0, expense:0, withdrawals:0 });
 }
 function getPeriodItems(month) { return state.transactions.filter(t => t.occurred_on?.startsWith(month) && inSelectedView(t)); }
+function itemsFor(view, periodPrefix) {
+  return state.transactions.filter(t => t.occurred_on?.startsWith(periodPrefix) && unitFor(t)?.reporting_view === view);
+}
 function periodLabel(month) {
   if (!month) return '';
   return new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(month+'-01T00:00:00Z'));
@@ -144,13 +166,13 @@ function metricCards(totals) {
     ['Saldo do mês', totals.income - totals.expense, 'result']
   ];
 }
-function renderBars() {
+function renderBars(view = state.view) {
   const start = new Date(state.month + '-01T12:00:00');
   const months = [];
   for (let i=5;i>=0;i--) {
     const d = new Date(start.getFullYear(), start.getMonth()-i, 1);
     const key = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
-    const total = totalsFor(getPeriodItems(key));
+    const total = totalsFor(itemsFor(view, key), view);
     months.push({key, income:total.income, expense:total.expense, name:new Intl.DateTimeFormat('pt-BR',{month:'short'}).format(d)});
   }
   const max = Math.max(1, ...months.flatMap(m => [m.income,m.expense]));
@@ -167,11 +189,10 @@ function renderRows(items, limit=8) {
 }
 function pageShell(content) {
   const pending = state.transactions.filter(t => t.status === 'pending').length;
-  const title = state.page === 'dashboard' ? labelView[state.view] : ({ transactions:'Lançamentos', review:'Revisão pendente', categories:'Categorias', import:'Importar extrato', 'new-transaction':'Novo lançamento' }[state.page] || 'Painel');
-  app.innerHTML = '<div class="app-shell"><aside class="sidebar"><a class="logo" href="#" data-page="dashboard"><span class="brand-mark small">F</span><span>Finanças<small>Pessoal e familiar</small></span></a><nav><button data-page="dashboard" class="' + (state.page==='dashboard'?'active':'') + '"><span>▦</span>Painel</button><button data-page="transactions" class="' + (state.page==='transactions'?'active':'') + '"><span>⇄</span>Lançamentos</button><button data-page="categories" class="' + (state.page==='categories'?'active':'') + '"><span>◫</span>Categorias</button><button data-page="import" class="' + (state.page==='import'?'active':'') + '"><span>⇧</span>Importar CSV</button><div class="nav-label">VISÕES</div><button data-view="personal" class="' + (state.view==='personal'?'active':'') + '">' + viewIcons.personal + ' Pessoal</button><button data-view="casinha" class="' + (state.view==='casinha'?'active':'') + '">' + viewIcons.casinha + ' Casinha</button><button data-view="investments" class="' + (state.view==='investments'?'active':'') + '">' + viewIcons.investments + ' Investimentos</button><button data-page="review" class="review-link ' + (state.page==='review'?'active':'') + '"><span>◷</span>Revisão' + (pending ? '<b>'+pending+'</b>' : '') + '</button></nav><div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside><main class="main"><header class="topbar"><div><p class="eyebrow">SEU ESPAÇO FINANCEIRO</p><h1>' + escapeHtml(title) + '</h1></div><div class="topbar-actions"><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label><button data-page="new-transaction" class="button primary">+ Novo lançamento</button></div></header><div id="notice" class="notice"></div>' + content + '</main></div>';
+  const title = state.page === 'dashboard' ? 'Painel financeiro' : ({ transactions:'Lançamentos', review:'Revisão pendente', categories:'Categorias', import:'Importar extrato', 'new-transaction':'Novo lançamento' }[state.page] || 'Painel');
+  app.innerHTML = '<div class="app-shell"><aside class="sidebar"><a class="logo" href="#" data-page="dashboard"><span class="brand-mark small">F</span><span>Finanças<small>Pessoal e familiar</small></span></a><nav><button data-page="dashboard" class="' + (state.page==='dashboard'?'active':'') + '"><span>▦</span>Painel</button><button data-page="transactions" class="' + (state.page==='transactions'?'active':'') + '"><span>⇄</span>Lançamentos</button><button data-page="categories" class="' + (state.page==='categories'?'active':'') + '"><span>◫</span>Categorias</button><button data-page="import" class="' + (state.page==='import'?'active':'') + '"><span>⇧</span>Importar CSV</button><div class="nav-label">VISÕES</div><button data-view="personal" class="' + (state.view==='personal'?'active':'') + '">' + viewIcons.personal + ' Pessoal</button><button data-view="casinha" class="' + (state.view==='casinha'?'active':'') + '">' + viewIcons.casinha + ' Casinha</button><button data-view="investments" class="' + (state.view==='investments'?'active':'') + '">' + viewIcons.investments + ' Investimentos</button><button data-view="informational" class="' + (state.view==='informational'?'active':'') + '">' + viewIcons.informational + ' Daiane</button><button data-page="review" class="review-link ' + (state.page==='review'?'active':'') + '"><span>◷</span>Revisão' + (pending ? '<b>'+pending+'</b>' : '') + '</button></nav><div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside><main class="main"><header class="topbar"><div><p class="eyebrow">SEU ESPAÇO FINANCEIRO</p><h1>' + escapeHtml(title) + '</h1></div><div class="topbar-actions"><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label><button data-page="new-transaction" class="button primary">+ Novo lançamento</button></div></header><div id="notice" class="notice"></div>' + content + '</main></div>';
 }
 function renderSpendingBreakdown(items) {
-  if (state.view !== 'personal') return '';
   const categories = new Map(state.categories.map(c => [c.id,c]));
   const grouped = new Map();
   const splitsByTransaction = new Map();
@@ -203,20 +224,195 @@ function renderSpendingBreakdown(items) {
   const rowHtml = rows.slice(0,6).map(x=>'<div class="spending-row"><div class="spending-label"><strong>'+escapeHtml(x.name)+'</strong><span>'+money.format(x.total)+'</span></div><div class="spending-track"><i style="width:'+Math.max(2,x.total/max*100)+'%"></i></div></div>').join('');
   return '<section class="panel spending-panel"><div class="panel-heading"><div><h2>Gastos por categoria</h2><p>Despesas confirmadas · '+escapeHtml(periodLabel(state.month))+'</p></div></div>'+(rowHtml?'<div class="spending-content"><div class="spending-list">'+rowHtml+'</div><div class="essentiality-summary"><span><i class="essential-dot"></i><b>Essenciais</b><strong>'+money.format(essential)+'</strong></span><span><i class="adjustable-dot"></i><b>Redutíveis</b><strong>'+money.format(adjustable)+'</strong></span><span><i class="unclassified-dot"></i><b>A classificar</b><strong>'+money.format(unclassified)+'</strong></span></div></div>':'<div class="empty">Ainda não há despesas confirmadas com categoria neste período.</div>')+'</section>';
 }
+// ---------- Painel financeiro (visão única de comando) ----------
+// Estilos do painel ficam embutidos aqui porque o snapshot local não traz
+// src/styles.css; assim o commit não sobrescreve o CSS real do repositório.
+function ensureDashboardStyles() {
+  if (document.querySelector('#dashboard-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'dashboard-styles';
+  style.textContent = `
+    .dash-pending{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;border:1px solid #e5a13d;background:#fff7e8;border-radius:14px;padding:14px 18px;margin-bottom:18px}
+    .dash-pending strong{font-size:1.05rem}
+    .dash-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin-bottom:18px}
+    .dash-card{background:var(--surface,#fff);border:1px solid var(--border,#e6e6e6);border-radius:16px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+    .dash-card h2{margin:0 0 2px;font-size:1.05rem}
+    .dash-card .dash-sub{margin:0 0 14px;opacity:.65;font-size:.85rem;text-transform:capitalize}
+    .dash-row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:.95rem}
+    .dash-row span{opacity:.75}
+    .dash-row.total{border-top:1px solid var(--border,#e6e6e6);margin-top:8px;padding-top:10px;font-weight:700}
+    .dash-row.year{font-size:.82rem;opacity:.75;border-top:1px dashed var(--border,#e6e6e6);margin-top:8px;padding-top:8px}
+    .dash-compare{border-radius:14px;padding:14px 18px;margin-bottom:18px;background:var(--surface,#fff);border:1px solid var(--border,#e6e6e6);font-size:.98rem}
+    .dash-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-bottom:18px}
+    .dash-cols .panel{margin:0}
+    .origin-row{margin:12px 0}
+    .origin-label{display:flex;justify-content:space-between;gap:12px;font-size:.95rem;margin-bottom:5px}
+    .origin-track{height:10px;border-radius:99px;background:rgba(0,0,0,.07);overflow:hidden}
+    .origin-track i{display:block;height:100%;border-radius:99px;background:#3b82f6}
+    .origin-row.card i{background:#8b5cf6}
+    .origin-row.unknown i{background:#b6b6b6}
+    .dash-note{font-size:.85rem;opacity:.7;margin-top:10px}
+    .provision-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border,#eee)}
+    .provision-row:last-child{border-bottom:none}
+    .provision-main strong{display:block}
+    .provision-main small{opacity:.65}
+    .provision-side{display:flex;gap:10px;align-items:center}
+    .provision-badge{font-size:.75rem;font-weight:700;border-radius:99px;padding:3px 10px;background:#eef2ff;color:#3730a3}
+    .provision-badge.done{background:#e7f7ec;color:#166534}
+    @media (max-width:640px){.dash-grid,.dash-cols{grid-template-columns:1fr}}
+  `;
+  document.head.appendChild(style);
+}
+function daianeTotals(items) {
+  return items.reduce((a, t) => {
+    if (t.status !== 'confirmed' || !['informational','income','expense'].includes(t.movement_kind)) return a;
+    if (t.direction === 'inflow') a.salary += Number(t.amount);
+    if (t.direction === 'outflow') a.contribution += Number(t.amount);
+    return a;
+  }, { salary: 0, contribution: 0 });
+}
+function blockCard(title, subtitle, rows) {
+  return '<article class="dash-card"><h2>' + escapeHtml(title) + '</h2><p class="dash-sub">' + escapeHtml(subtitle) + '</p>' +
+    rows.map(([label, value, cls]) => '<div class="dash-row ' + (cls || '') + '"><span>' + escapeHtml(label) + '</span><strong>' + (typeof value === 'number' ? money.format(value) : escapeHtml(value)) + '</strong></div>').join('') + '</article>';
+}
+function renderBlockSummaries(month, year) {
+  const label = periodLabel(month);
+  const personal = totalsFor(itemsFor('personal', month), 'personal');
+  const personalYear = totalsFor(itemsFor('personal', year), 'personal');
+  const casinha = totalsFor(itemsFor('casinha', month), 'casinha');
+  const casinhaYear = totalsFor(itemsFor('casinha', year), 'casinha');
+  const invest = totalsFor(itemsFor('investments', month), 'investments');
+  const investYear = totalsFor(itemsFor('investments', year), 'investments');
+  const daiane = daianeTotals(itemsFor('informational', month));
+  const daianeYear = daianeTotals(itemsFor('informational', year));
+  return '<section class="dash-grid">' +
+    blockCard('Pessoal', label, [
+      ['Receitas', personal.income], ['Despesas', personal.expense],
+      ['Resultado do mês', personal.income - personal.expense, 'total'],
+      ['Ano: receitas', personalYear.income, 'year'], ['Ano: despesas', personalYear.expense],
+      ['Ano: resultado', personalYear.income - personalYear.expense]
+    ]) +
+    blockCard('Casinha', label, [
+      ['Receitas', casinha.income], ['Despesas', casinha.expense],
+      ['Resultado do mês', casinha.income - casinha.expense, 'total'],
+      ['Ano: receitas', casinhaYear.income, 'year'], ['Ano: despesas', casinhaYear.expense],
+      ['Ano: resultado', casinhaYear.income - casinhaYear.expense]
+    ]) +
+    blockCard('Investimentos', label, [
+      ['Aportes', invest.expense], ['Rendimentos', invest.income], ['Resgates', invest.withdrawals, 'total'],
+      ['Ano: aportes', investYear.expense, 'year'], ['Ano: rendimentos', investYear.income], ['Ano: resgates', investYear.withdrawals]
+    ]) +
+    blockCard('Daiane · contribuição', label, [
+      ['Salário dela', daiane.salary], ['Contribuição para a casa', daiane.contribution],
+      ['Restante dela', daiane.salary - daiane.contribution, 'total'],
+      ['Ano: salário', daianeYear.salary, 'year'], ['Ano: contribuição', daianeYear.contribution],
+      ['Ano: restante dela', daianeYear.salary - daianeYear.contribution]
+    ]) +
+    '</section>';
+}
+function renderOriginPanel(month) {
+  const expenses = itemsFor('personal', month).filter(t => t.status === 'confirmed' && t.direction === 'outflow' && t.movement_kind === 'expense');
+  const sums = { credit_card: 0, debit_pix: 0, other: 0, unknown: 0 };
+  for (const t of expenses) sums[t.payment_origin && sums[t.payment_origin] !== undefined ? t.payment_origin : 'unknown'] += Number(t.amount);
+  const total = Object.values(sums).reduce((a, b) => a + b, 0);
+  const rows = [
+    ['Cartão de crédito', sums.credit_card, 'card'],
+    ['Débito / Pix', sums.debit_pix, ''],
+    ['Outra origem', sums.other, ''],
+    ['Sem origem (histórico)', sums.unknown, 'unknown']
+  ].filter(([, value]) => value > 0);
+  const pct = value => total > 0 ? Math.round(value / total * 100) + '%' : '0%';
+  const body = total <= 0
+    ? '<div class="empty">Sem despesas pessoais confirmadas neste mês.</div>'
+    : rows.map(([label, value, cls]) => '<div class="origin-row ' + cls + '"><div class="origin-label"><span>' + escapeHtml(label) + '</span><strong>' + money.format(value) + ' · ' + pct(value) + '</strong></div><div class="origin-track"><i style="width:' + Math.max(2, value / total * 100) + '%"></i></div></div>').join('') +
+      (sums.unknown === total
+        ? '<p class="dash-note">Todo o gasto deste mês é histórico sem origem registrada. A divisão cartão × débito/Pix começa a valer a partir das próximas importações.</p>'
+        : sums.unknown > 0
+          ? '<p class="dash-note">Parte do mês ainda é histórico sem origem; os percentuais incluem esse valor no total.</p>'
+          : '');
+  return '<section class="panel"><div class="panel-heading"><div><h2>Cartão × débito/Pix</h2><p>Despesas pessoais confirmadas · ' + escapeHtml(periodLabel(month)) + '</p></div></div>' + body + '</section>';
+}
+function provisionLaunched(provision, month) {
+  const expected = Number(provision.expected_amount);
+  const categoryIds = new Set();
+  if (provision.financial_category_id) {
+    categoryIds.add(provision.financial_category_id);
+    for (const c of state.categories) if (c.parent_category_id === provision.financial_category_id) categoryIds.add(c.id);
+    const own = state.categories.find(c => c.id === provision.financial_category_id);
+    if (own?.parent_category_id) categoryIds.add(own.parent_category_id);
+  }
+  const splitsByTransaction = new Map();
+  for (const split of state.splits) {
+    const list = splitsByTransaction.get(split.transaction_id) || [];
+    list.push(split);
+    splitsByTransaction.set(split.transaction_id, list);
+  }
+  return state.transactions.some(t => {
+    if (t.status !== 'confirmed' || !t.occurred_on?.startsWith(month)) return false;
+    if (t.financial_unit_id !== provision.financial_unit_id || t.direction !== provision.direction) return false;
+    const amount = Number(t.amount);
+    if (expected > 0 && (amount < expected * 0.8 || amount > expected * 1.2)) return false;
+    if (!categoryIds.size) return t.description.toLowerCase().includes(provision.description.toLowerCase());
+    return (splitsByTransaction.get(t.id) || []).some(s => categoryIds.has(s.financial_category_id));
+  });
+}
+function renderProvisionsPanel(month) {
+  const monthStart = month + '-01';
+  const monthEnd = month + '-31';
+  const provisions = (state.provisions || [])
+    .filter(p => (!p.starts_on || p.starts_on <= monthEnd) && (!p.ends_on || p.ends_on >= monthStart))
+    .sort((a, b) => (a.due_day || 99) - (b.due_day || 99));
+  const totalOut = provisions.filter(p => p.direction === 'outflow').reduce((a, p) => a + Number(p.expected_amount), 0);
+  const totalIn = provisions.filter(p => p.direction === 'inflow').reduce((a, p) => a + Number(p.expected_amount), 0);
+  const originLabel = { credit_card: 'cartão', debit_pix: 'débito/Pix', other: 'outra origem' };
+  const rows = provisions.map(p => {
+    const unit = state.units.find(u => u.id === p.financial_unit_id);
+    const launched = provisionLaunched(p, month);
+    const detail = [p.due_day ? 'dia ' + p.due_day : 'sem dia fixo', unit?.name, originLabel[p.payment_origin]].filter(Boolean).join(' · ');
+    return '<div class="provision-row"><div class="provision-main"><strong>' + escapeHtml(p.description) + '</strong><small>' + escapeHtml(detail) + '</small></div>' +
+      '<div class="provision-side"><strong>' + (p.direction === 'inflow' ? '+' : '−') + money.format(Number(p.expected_amount)) + '</strong>' +
+      '<span class="provision-badge ' + (launched ? 'done' : '') + '">' + (launched ? 'Já lançado' : 'Previsto') + '</span></div></div>';
+  }).join('');
+  const totals = provisions.length
+    ? '<p class="dash-note">Total previsto do mês: <strong>' + money.format(totalOut) + '</strong> em saídas' + (totalIn > 0 ? ' e <strong>' + money.format(totalIn) + '</strong> em entradas' : '') + '. Provisão é previsão ajustável: o valor real entra no lançamento.</p>'
+    : '';
+  return '<section class="panel"><div class="panel-heading"><div><h2>Provisões recorrentes</h2><p>O que o mês já sabe que tem para pagar · ' + escapeHtml(periodLabel(month)) + '</p></div></div>' +
+    (rows || '<div class="empty">Nenhuma provisão recorrente cadastrada ainda.</div>') + totals + '</section>';
+}
+function renderMonthComparison(month, year) {
+  const currentMonth = Number(month.slice(5, 7));
+  const previous = [];
+  for (let m = 1; m < currentMonth; m++) {
+    const key = year + '-' + String(m).padStart(2, '0');
+    const expense = totalsFor(itemsFor('personal', key), 'personal').expense;
+    if (expense > 0) previous.push(expense);
+  }
+  if (!previous.length) return '';
+  const average = previous.reduce((a, b) => a + b, 0) / previous.length;
+  const current = totalsFor(itemsFor('personal', month), 'personal').expense;
+  if (average <= 0) return '';
+  const diff = Math.round((current - average) / average * 100);
+  const text = diff === 0
+    ? 'Gasto pessoal de ' + periodLabel(month) + ' está em linha com a média de ' + money.format(average) + ' dos ' + previous.length + ' meses anteriores de ' + year + '.'
+    : 'Gasto pessoal de ' + periodLabel(month) + ' está ' + Math.abs(diff) + '% ' + (diff > 0 ? 'acima' : 'abaixo') + ' da média de ' + money.format(average) + ' dos ' + previous.length + ' meses anteriores de ' + year + '.';
+  return '<section class="dash-compare">' + escapeHtml(text) + '</section>';
+}
 function renderDashboard() {
-  const period = getPeriodItems(state.month);
-  const totals = totalsFor(period);
-  const pending = period.filter(t => t.status === 'pending').length;
-  const unitOptions = state.units.filter(u => u.reporting_view === 'casinha').map(u => '<option value="' + escapeHtml(u.code) + '" ' + (u.code===state.unitCode?'selected':'') + '>' + escapeHtml(u.name) + '</option>').join('');
-  const cardList = metricCards(totals).map(([title,value,kind]) => '<article class="metric"><span>' + escapeHtml(title) + '</span><strong class="' + kind + '">' + money.format(value) + '</strong><small>' + escapeHtml(periodLabel(state.month)) + '</small></article>').join('');
-  const yearTotals = totalsFor(getPeriodItems(state.month.slice(0,4)));
-  const yearBalance = yearTotals.income - yearTotals.expense;
-  const rows = period.filter(t => t.status === 'confirmed').slice(0,8);
-  const content = (state.view==='casinha' ? '<div class="unit-filter"><span>Unidade</span><select id="unit-filter">' + unitOptions + '</select></div>' : '') +
-    '<section class="metric-grid">' + cardList + '<article class="metric"><span>Saldo acumulado no ano</span><strong class="result">' + money.format(yearBalance) + '</strong><small>Janeiro a ' + escapeHtml(periodLabel(state.month)) + '</small></article><article class="metric pending-card"><span>Aguardando revisão</span><strong>' + pending + '</strong><small>lançamentos pendentes neste mês</small></article></section>' +
-    renderSpendingBreakdown(period) + '<section class="panel chart-panel"><div class="panel-heading"><div><h2>Movimento ao longo do tempo</h2><p>Últimos seis meses • valores confirmados</p></div><div class="legend"><span><i class="dot blue"></i>Receitas</span><span><i class="dot coral"></i>Despesas</span></div></div>' + renderBars() + '</section>' +
-    '<section class="panel table-panel"><div class="panel-heading"><div><h2>Últimos lançamentos</h2><p>' + escapeHtml(periodLabel(state.month)) + '</p></div><button data-page="transactions" class="link-button">Ver todos →</button></div><div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição e categoria</th><th>Unidade</th><th>Situação</th><th class="right">Valor</th></tr></thead><tbody>' + renderRows(rows) + '</tbody></table></div></section>' +
-    '<p class="report-note">Reembolsos, transferências, retiradas e ajustes não entram nas receitas ou despesas operacionais.</p>';
+  ensureDashboardStyles();
+  const month = state.month;
+  const year = month.slice(0, 4);
+  const pending = state.transactions.filter(t => t.status === 'pending').length;
+  const personalMonth = itemsFor('personal', month);
+  const recent = state.transactions.filter(t => t.status === 'confirmed' && t.occurred_on?.startsWith(month)).slice(0, 8);
+  const content =
+    (pending ? '<section class="dash-pending"><div><strong>' + pending + (pending === 1 ? ' lançamento aguardando revisão' : ' lançamentos aguardando revisão') + '</strong><div class="dash-note">Classifique para os números do painel ficarem completos.</div></div><button data-page="review" class="button primary">Revisar agora</button></section>' : '') +
+    renderBlockSummaries(month, year) +
+    renderMonthComparison(month, year) +
+    '<div class="dash-cols">' + renderSpendingBreakdown(personalMonth) + renderOriginPanel(month) + '</div>' +
+    renderProvisionsPanel(month) +
+    '<section class="panel chart-panel"><div class="panel-heading"><div><h2>Pessoal ao longo do tempo</h2><p>Últimos seis meses • valores confirmados</p></div><div class="legend"><span><i class="dot blue"></i>Receitas</span><span><i class="dot coral"></i>Despesas</span></div></div>' + renderBars('personal') + '</section>' +
+    '<section class="panel table-panel"><div class="panel-heading"><div><h2>Últimos lançamentos</h2><p>' + escapeHtml(periodLabel(month)) + ' · todas as unidades</p></div><button data-page="transactions" class="link-button">Ver todos →</button></div><div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição e categoria</th><th>Unidade</th><th>Situação</th><th class="right">Valor</th></tr></thead><tbody>' + renderRows(recent) + '</tbody></table></div></section>' +
+    '<p class="report-note">Sem controle de saldo de contas: transferências, reembolsos e ajustes ficam fora das receitas e despesas. Aporte não é despesa; rendimento e resgate aparecem no bloco de investimentos.</p>';
   pageShell(content);
 }
 function renderTransactions() {
@@ -315,14 +511,17 @@ function renderNewTransaction() {
   const categoryOptions = state.categories.filter(c => c.reporting_view===state.view && !c.parent_category_id && c.is_active).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(root => '<optgroup label="' + escapeHtml(root.name) + '"><option value="' + escapeHtml(root.id) + '">▾ ' + escapeHtml(root.name) + '</option>' + state.categories.filter(c => c.parent_category_id===root.id && c.is_active).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(child => '<option value="' + escapeHtml(child.id) + '">　↳ ' + escapeHtml(child.name) + '</option>').join('') + '</optgroup>').join('');
   const kinds = state.view === 'investments'
     ? [['investment_income','Rendimento'],['investment_contribution','Aporte'],['investment_withdrawal','Resgate']]
-    : state.view === 'casinha'
-      ? [['income','Receita'],['expense','Despesa'],['reimbursement','Reembolso recebido']]
+    : state.view === 'informational'
+      ? [['informational','Informativo (contribuição)']]
       : [['income','Receita'],['expense','Despesa'],['reimbursement','Reembolso recebido']];
+  const directionField = state.view === 'informational'
+    ? '<label>Direção<select name="direction" required><option value="inflow">Entrada (salário dela)</option><option value="outflow">Saída (contribuição para a casa)</option></select></label>'
+    : '';
   const kindOptions = kinds.map(([value,label]) => '<option value="' + value + '">' + label + '</option>').join('');
   const content = '<section class="panel form-panel"><div class="panel-heading"><div><h2>Novo lançamento</h2><p>O registro será salvo nesta unidade e categoria.</p></div></div>' +
     '<form id="transaction-form" class="transaction-form">' +
     '<label>Unidade financeira<select name="financial_unit_id" required>' + unitOptions + '</select></label>' +
-    '<label>Tipo de movimentação<select name="movement_kind" required>' + kindOptions + '</select></label>' +
+    '<label>Tipo de movimentação<select name="movement_kind" required>' + kindOptions + '</select></label>' + directionField +
     '<label>Data<input name="occurred_on" type="date" value="' + new Date().toISOString().slice(0,10) + '" required></label>' +
     '<label>Descrição<input name="description" maxlength="240" required placeholder="Ex.: mercado, salário, rendimento"></label>' +
     '<label>Valor (R$)<input name="amount" type="number" min="0.01" step="0.01" required placeholder="0,00"></label>' +
@@ -400,13 +599,13 @@ async function setCategoryEssentiality(id,value){
   await loadData();render();showMessage(value?'Categoria marcada como essencial.':'Categoria marcada como redutível.','success');
 }
 function renderReview(){
-  const all=state.transactions.filter(t=>t.status==='pending'&&inSelectedView(t)),items=all.slice(0,state.reviewLimit);
+  const all=state.transactions.filter(t=>t.status==='pending'),items=all.slice(0,state.reviewLimit);
   const essentiality=pendingEssentialityRows();
   const categoryById=new Map(state.categories.map(c=>[c.id,c]));
   const essentialityItems=essentiality.map(({category,total})=>{const root=category.parent_category_id?categoryById.get(category.parent_category_id):null;const name=root?root.name+' › '+category.name:category.name;return '<article class="review-item essentiality-review"><div class="review-entry"><div><strong>'+escapeHtml(name)+'</strong><p>Gastos do mês sem definição de essencialidade · '+money.format(total)+'</p></div><span class="status pending">A classificar</span></div><div class="review-controls essentiality-controls"><button class="button" data-essential-category="'+escapeHtml(category.id)+'" data-essential-value="true">Essencial</button><button class="button" data-essential-category="'+escapeHtml(category.id)+'" data-essential-value="false">Redutível</button></div></article>';}).join('');
   const rows=items.map(t=>{const unit=unitFor(t),cats=unit?activeCategories(unit.reporting_view):[],opts=cats.map(x=>{const parent=x.parent_category_id?state.categories.find(p=>p.id===x.parent_category_id):null;return '<option value="'+escapeHtml(x.id)+'">'+escapeHtml(parent?parent.name+' › '+x.name:x.name)+'</option>';}).join('');return '<article class="review-item"><div class="review-entry"><div><strong>'+escapeHtml(t.description)+'</strong><p>'+formatDate(t.occurred_on)+' · '+escapeHtml(unit?.name||'—')+' · '+money.format(Number(t.amount))+'</p></div><span class="status pending">Pendente</span></div><div class="review-controls"><label>Tipo<select data-review-kind="'+escapeHtml(t.id)+'">'+reviewMovementOptions(unit?.reporting_view,t.movement_kind)+'</select></label><label>Categoria<select data-review-category="'+escapeHtml(t.id)+'"><option value="">Escolha uma categoria</option>'+opts+'</select></label><button class="button primary" data-approve-transaction="'+escapeHtml(t.id)+'">Confirmar</button></div></article>';}).join('');
   const more=all.length>items.length?'<div class="form-actions"><button id="more-review" class="button">Mostrar mais</button></div>':'';
-  pageShell('<section class="panel"><div class="panel-heading"><div><h2>Classificação de categorias</h2><p>Defina se os gastos são essenciais ou podem ser reduzidos. A escolha vale para todos os lançamentos dessa categoria.</p></div></div><div class="review-list">'+(essentialityItems||'<div class="empty">Nenhuma categoria precisa dessa definição neste mês.</div>')+'</div></section><section class="panel"><div class="panel-heading"><div><h2>'+all.length+' lançamentos precisam de revisão</h2><p>Escolha tipo e categoria antes de confirmar. Reembolsos ficam fora de receitas e faturamento.</p></div></div><div class="review-list">'+(rows||'<div class="empty">Nenhum lançamento pendente nesta visão e período.</div>')+more+'</div></section>');
+  pageShell('<section class="panel"><div class="panel-heading"><div><h2>Classificação de categorias</h2><p>Defina se os gastos são essenciais ou podem ser reduzidos. A escolha vale para todos os lançamentos dessa categoria.</p></div></div><div class="review-list">'+(essentialityItems||'<div class="empty">Nenhuma categoria precisa dessa definição neste mês.</div>')+'</div></section><section class="panel"><div class="panel-heading"><div><h2>'+all.length+' lançamentos precisam de revisão</h2><p>Escolha tipo e categoria antes de confirmar. Reembolsos ficam fora de receitas e faturamento.</p></div></div><div class="review-list">'+(rows||'<div class="empty">Nenhum lançamento pendente.</div>')+more+'</div></section>');
 }
 
 function render() {
@@ -430,7 +629,7 @@ async function saveTransaction(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
   const kind = String(form.get('movement_kind'));
-  const direction = ['expense','investment_contribution','business_withdrawal'].includes(kind) ? 'outflow' : 'inflow';
+  const direction = form.get('direction') || (['expense','investment_contribution','business_withdrawal'].includes(kind) ? 'outflow' : 'inflow');
   const button = event.currentTarget.querySelector('button[type=submit]');
   button.disabled = true; button.textContent = 'Salvando…';
   const { error } = await supabase.rpc('create_financial_transaction', {
