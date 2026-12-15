@@ -1,6 +1,8 @@
 import './styles.css';
 import { configReady, supabase } from './lib/supabase.js';
 
+document.title = 'Finanças — pessoal, Casinha e investimentos';
+
 const app = document.querySelector('#app');
 const state = { session: null, workspace: null, units: [], transactions: [], splits: [], categories: [], page: 'dashboard', view: 'personal', unitCode: '', month: '', editingCategory: null, importDraft: null, reviewLimit: 50, importBatches: [], importSourceRows: [], provisions: [], passwordRecovery: false, menuOpen: false };
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
