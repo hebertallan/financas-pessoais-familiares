@@ -2,7 +2,7 @@ import './styles.css';
 import { configReady, supabase } from './lib/supabase.js';
 
 const app = document.querySelector('#app');
-const state = { session: null, workspace: null, units: [], transactions: [], splits: [], categories: [], page: 'dashboard', view: 'personal', unitCode: '', month: '', editingCategory: null, importDraft: null, reviewLimit: 50, importBatches: [], importSourceRows: [], provisions: [], passwordRecovery: false };
+const state = { session: null, workspace: null, units: [], transactions: [], splits: [], categories: [], page: 'dashboard', view: 'personal', unitCode: '', month: '', editingCategory: null, importDraft: null, reviewLimit: 50, importBatches: [], importSourceRows: [], provisions: [], passwordRecovery: false, menuOpen: false };
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const dateFmt = new Intl.DateTimeFormat('pt-BR');
 const escapeHtml = (v='') => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -201,10 +201,30 @@ function renderRows(items, limit=8) {
   }).join('');
   return rows || '<tr><td colspan="5" class="empty">Nenhum lançamento neste período.</td></tr>';
 }
+function modulePending() {
+  return state.transactions.filter(t => {
+    if (t.status !== 'pending') return false;
+    const unitView = unitFor(t)?.reporting_view;
+    return unitView === state.view || (state.view === 'personal' && unitView === 'informational');
+  }).length;
+}
 function pageShell(content) {
-  const pending = state.transactions.filter(t => t.status === 'pending').length;
-  const title = state.page === 'dashboard' ? 'Painel financeiro' : ({ transactions:'Lançamentos', review:'Revisão pendente', categories:'Categorias', import:'Importar extrato', 'new-transaction':'Novo lançamento' }[state.page] || 'Painel');
-  app.innerHTML = '<div class="app-shell"><aside class="sidebar"><a class="logo" href="#" data-page="dashboard"><span class="brand-mark small">F</span><span>Finanças<small>Pessoal e familiar</small></span></a><nav><button data-page="dashboard" class="' + (state.page==='dashboard'?'active':'') + '"><span>▦</span>Painel</button><button data-page="transactions" class="' + (state.page==='transactions'?'active':'') + '"><span>⇄</span>Lançamentos</button><button data-page="categories" class="' + (state.page==='categories'?'active':'') + '"><span>◫</span>Categorias</button><button data-page="import" class="' + (state.page==='import'?'active':'') + '"><span>⇧</span>Importar CSV</button><div class="nav-label">VISÕES</div><button data-view="personal" class="' + (state.view==='personal'?'active':'') + '">' + viewIcons.personal + ' Pessoal</button><button data-view="casinha" class="' + (state.view==='casinha'?'active':'') + '">' + viewIcons.casinha + ' Casinha</button><button data-view="investments" class="' + (state.view==='investments'?'active':'') + '">' + viewIcons.investments + ' Investimentos</button><button data-page="review" class="review-link ' + (state.page==='review'?'active':'') + '"><span>◷</span>Revisão' + (pending ? '<b>'+pending+'</b>' : '') + '</button></nav><div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside><main class="main"><header class="topbar"><div><p class="eyebrow">SEU ESPAÇO FINANCEIRO</p><h1>' + escapeHtml(title) + '</h1></div><div class="topbar-actions"><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label><button data-page="new-transaction" class="button primary">+ Novo lançamento</button></div></header><div id="notice" class="notice"></div>' + content + '</main></div>';
+  ensureDashboardStyles();
+  const pending = modulePending();
+  const moduleLabel = labelView[state.view] || 'Pessoal';
+  const pageTitle = state.page === 'dashboard' ? moduleLabel : ({ transactions:'Lançamentos', review:'Revisão pendente', categories:'Categorias', import:'Importar extrato', 'new-transaction':'Novo lançamento' }[state.page] || 'Painel');
+  const title = state.page === 'dashboard' ? pageTitle : pageTitle + ' · ' + moduleLabel;
+  const moduleButton = view => '<button data-view="' + view + '" class="module-button ' + (state.view===view?'active':'') + '" aria-pressed="' + (state.view===view) + '">' + viewIcons[view] + '<span>' + labelView[view] + '</span></button>';
+  const navButton = (page, icon, label, extra='') => '<button data-page="' + page + '" class="' + (state.page===page?'active':'') + ' ' + extra + '"><span>' + icon + '</span>' + label + '</button>';
+  app.innerHTML = '<div class="app-shell' + (state.menuOpen ? ' menu-open' : '') + '">' +
+    (state.menuOpen ? '<div class="menu-overlay" data-action="close-menu"></div>' : '') +
+    '<aside class="sidebar"><a class="logo" href="#" data-page="dashboard"><span class="brand-mark small">F</span><span>Finanças<small>Pessoal e familiar</small></span></a>' +
+    '<div class="nav-label">MÓDULOS</div><div class="module-switcher">' + moduleButton('personal') + moduleButton('casinha') + moduleButton('investments') + '</div>' +
+    '<div class="nav-label">' + escapeHtml(moduleLabel.toUpperCase()) + '</div><nav>' +
+    navButton('dashboard','▦','Painel') + navButton('transactions','⇄','Lançamentos') + navButton('categories','◫','Categorias') + navButton('import','⇧','Importar CSV') +
+    '<button data-page="review" class="review-link ' + (state.page==='review'?'active':'') + '"><span>◷</span>Revisão' + (pending ? '<b>'+pending+'</b>' : '') + '</button></nav>' +
+    '<div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside>' +
+    '<main class="main"><header class="topbar"><button id="menu-toggle" class="menu-toggle" aria-label="Abrir ou fechar menu" aria-expanded="' + state.menuOpen + '">☰</button><div><p class="eyebrow">' + escapeHtml(moduleLabel.toUpperCase()) + '</p><h1>' + escapeHtml(title) + '</h1></div><div class="topbar-actions"><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label><button data-page="new-transaction" class="button primary">+ Novo lançamento</button></div></header><div id="notice" class="notice"></div>' + content + '</main></div>';
 }
 function renderSpendingBreakdown(items) {
   const categories = new Map(state.categories.map(c => [c.id,c]));
@@ -296,6 +316,18 @@ function ensureDashboardStyles() {
     .matrix tr.total td{font-weight:700;border-top:2px solid var(--border,#e6e6e6)}
     .matrix tr.saldo td{font-weight:800;font-size:.98rem;background:rgba(22,101,52,.06);border-top:2px solid #166534;border-bottom:none}
     .matrix td.zero{opacity:.3}
+    .module-switcher{display:grid;grid-template-columns:1fr;gap:6px;margin-bottom:14px}
+    .module-button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:11px 14px;border:1px solid var(--border,#e6e6e6);border-radius:12px;background:transparent;font:inherit;font-weight:600;cursor:pointer;color:inherit}
+    .module-button.active{background:#14532d;color:#fff;border-color:#14532d}
+    .menu-toggle{display:none;align-items:center;justify-content:center;width:42px;height:42px;border:1px solid var(--border,#e6e6e6);border-radius:12px;background:var(--surface,#fff);font-size:1.25rem;cursor:pointer;flex:none}
+    .menu-overlay{display:none}
+    @media (max-width:860px){
+      .menu-toggle{display:inline-flex}
+      .app-shell .sidebar{position:fixed;top:0;left:0;bottom:0;width:min(300px,86vw);z-index:60;transform:translateX(-105%);transition:transform .25s ease;overflow-y:auto;box-shadow:0 0 40px rgba(0,0,0,.25)}
+      .app-shell.menu-open .sidebar{transform:translateX(0)}
+      .app-shell.menu-open .menu-overlay{display:block;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:55}
+      .app-shell .main{margin-left:0!important;width:100%}
+    }
     @media (max-width:640px){.dash-grid,.dash-cols,.dash-hero{grid-template-columns:1fr}}
   `;
   document.head.appendChild(style);
@@ -343,7 +375,7 @@ function renderHeroCards(month, year) {
       'Aportes ' + money.format(invest.expense) + ' · rendimentos ' + money.format(invest.income) + ' · resgates ' + money.format(invest.withdrawals), '', signedClass(invest.income - invest.expense + invest.withdrawals)) +
     '</section>';
 }
-function renderCategoryMatrix(month) {
+function renderCategoryMatrix(month, view = 'personal') {
   const keys = monthKeys(month, 6);
   const categories = new Map(state.categories.map(c => [c.id, c]));
   const splitsByTransaction = new Map();
@@ -355,9 +387,9 @@ function renderCategoryMatrix(month) {
   const incomeRows = new Map(), expenseRows = new Map();
   const totals = keys.map(() => ({ income: 0, expense: 0 }));
   for (const t of state.transactions) {
-    if (t.status !== 'confirmed' || !['income','expense','informational'].includes(t.movement_kind)) continue;
+    if (t.status !== 'confirmed' || !['income','expense','informational','investment_contribution','investment_withdrawal','investment_income'].includes(t.movement_kind)) continue;
     const unitView = unitFor(t)?.reporting_view;
-    if (unitView !== 'personal' && unitView !== 'informational') continue;
+    if (unitView !== view && !(view === 'personal' && unitView === 'informational')) continue;
     const idx = keys.indexOf((t.occurred_on || '').slice(0, 7));
     if (idx < 0) continue;
     const isIn = t.direction === 'inflow';
@@ -390,7 +422,7 @@ function renderCategoryMatrix(month) {
     '<tr class="' + cls + '"><td>' + escapeHtml(label) + '</td>' + totals.map((t, idx) => cell(t[field], idx)).join('') + '</tr>';
   const saldoRow = '<tr class="saldo"><td>Saldo do mês</td>' + totals.map((t, idx) =>
     '<td class="' + (idx === keys.length - 1 ? 'sel ' : '') + signedClass(t.income - t.expense) + '">' + money.format(t.income - t.expense) + '</td>').join('') + '</tr>';
-  return '<section class="panel"><div class="panel-heading"><div><h2>Categoria × mês</h2><p>Pessoal · últimos 6 meses até ' + escapeHtml(periodLabel(month)) + '</p></div></div>' +
+  return '<section class="panel"><div class="panel-heading"><div><h2>Categoria × mês</h2><p>' + escapeHtml(labelView[view]) + ' · últimos 6 meses até ' + escapeHtml(periodLabel(month)) + '</p></div></div>' +
     '<div class="matrix-wrap"><table class="matrix"><thead><tr><th>Categoria</th>' +
     keys.map((key, idx) => '<th class="' + (idx === keys.length - 1 ? 'sel' : '') + '">' + escapeHtml(monthName(key)) + '/' + key.slice(2, 4) + '</th>').join('') +
     '</tr></thead><tbody>' +
@@ -445,10 +477,11 @@ function provisionLaunched(provision, month) {
     return (splitsByTransaction.get(t.id) || []).some(s => categoryIds.has(s.financial_category_id));
   });
 }
-function renderProvisionsPanel(month) {
+function renderProvisionsPanel(month, view = state.view) {
   const monthStart = month + '-01';
   const monthEnd = month + '-31';
   const provisions = (state.provisions || [])
+    .filter(p => { const unitView = state.units.find(u => u.id === p.financial_unit_id)?.reporting_view; return unitView === view || (view === 'personal' && unitView === 'informational'); })
     .filter(p => (!p.starts_on || p.starts_on <= monthEnd) && (!p.ends_on || p.ends_on >= monthStart))
     .sort((a, b) => (a.due_day || 99) - (b.due_day || 99));
   const totalOut = provisions.filter(p => p.direction === 'outflow').reduce((a, p) => a + Number(p.expected_amount), 0);
@@ -486,22 +519,77 @@ function renderMonthComparison(month, year) {
     : 'Gasto pessoal de ' + periodLabel(month) + ' está ' + Math.abs(diff) + '% ' + (diff > 0 ? 'acima' : 'abaixo') + ' da média de ' + money.format(average) + ' dos ' + previous.length + ' meses anteriores de ' + year + '.';
   return '<section class="dash-compare">' + escapeHtml(text) + '</section>';
 }
+function heroCard(label, value, sub, cls, valueCls) {
+  return '<article class="dash-card ' + (cls || '') + '"><div class="hero-label">' + escapeHtml(label) + '</div>' +
+    '<div class="hero-value ' + (valueCls || '') + '">' + money.format(value) + '</div>' +
+    '<div class="hero-delta">' + sub + '</div></article>';
+}
+function pendingBanner() {
+  const pending = modulePending();
+  return pending ? '<section class="dash-pending"><div><strong>' + pending + (pending === 1 ? ' lançamento aguardando revisão' : ' lançamentos aguardando revisão') + '</strong><div class="dash-note">Classifique para os números do painel ficarem completos.</div></div><button data-page="review" class="button primary">Revisar agora</button></section>' : '';
+}
+function recentPanel(month, view) {
+  const recent = itemsFor(view, month).filter(t => t.status === 'confirmed').slice(0, 8);
+  return '<section class="panel table-panel"><div class="panel-heading"><div><h2>Últimos lançamentos</h2><p>' + escapeHtml(periodLabel(month)) + ' · ' + escapeHtml(labelView[view]) + '</p></div><button data-page="transactions" class="link-button">Ver todos →</button></div><div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição e categoria</th><th>Unidade</th><th>Situação</th><th class="right">Valor</th></tr></thead><tbody>' + renderRows(recent) + '</tbody></table></div></section>';
+}
+function categorySum(month, view, names) {
+  const ids = new Set(state.categories.filter(c => c.reporting_view === view && names.includes(c.name)).map(c => c.id));
+  const txIds = new Set(itemsFor(view, month).filter(t => t.status === 'confirmed').map(t => t.id));
+  return state.splits.filter(sp => txIds.has(sp.transaction_id) && ids.has(sp.financial_category_id)).reduce((a, sp) => a + Number(sp.amount || 0), 0);
+}
+function renderCasinhaDashboard(month) {
+  const totals = totalsFor(itemsFor('casinha', month), 'casinha');
+  const resultado = totals.income - totals.expense;
+  const obra = categorySum(month, 'casinha', ['Obra Casinha','Material / Obra']);
+  const despesas = Math.max(0, totals.expense - obra);
+  const keys = monthKeys(month, 2);
+  const prev = totalsFor(itemsFor('casinha', keys[0]), 'casinha');
+  const prevResultado = prev.income - prev.expense;
+  const delta = resultado - prevResultado;
+  const content = pendingBanner() +
+    '<section class="dash-hero">' +
+    heroCard('Resultado do mês · Casinha', resultado, escapeHtml(periodLabel(month)) + ' · ' + (delta >= 0 ? '▲ ' : '▼ ') + money.format(Math.abs(delta)) + ' vs. mês anterior (' + money.format(prevResultado) + ')', 'hero-main') +
+    heroCard('Locações', totals.income, 'Receita de hospedagem do mês', '', 'dash-pos') +
+    heroCard('Despesas', despesas, 'Operação da casa no mês', '', 'dash-neg') +
+    heroCard('Obra e material', obra, 'Investimento no imóvel no mês', '', 'dash-neg') +
+    '</section>' +
+    renderCategoryMatrix(month, 'casinha') +
+    '<div class="dash-cols">' + renderSpendingBreakdown(itemsFor('casinha', month)) + renderProvisionsPanel(month, 'casinha') + '</div>' +
+    recentPanel(month, 'casinha') +
+    '<p class="report-note">Casinha separada do Pessoal: locação é receita dela, despesa e obra são custo dela.</p>';
+  pageShell(content);
+}
+function renderInvestmentsDashboard(month) {
+  const totals = totalsFor(itemsFor('investments', month), 'investments');
+  const movimentacao = totals.income - totals.expense + totals.withdrawals;
+  const content = pendingBanner() +
+    '<section class="dash-hero">' +
+    heroCard('Movimentação do mês · CDB', movimentacao, escapeHtml(periodLabel(month)) + ' · aportes, rendimentos e resgates', 'hero-main') +
+    heroCard('Aportes', totals.expense, 'Dinheiro que entrou na reserva', '') +
+    heroCard('Rendimentos', totals.income, 'Juros do mês', '', 'dash-pos') +
+    heroCard('Resgates', totals.withdrawals, 'Dinheiro que saiu da reserva', '') +
+    '</section>' +
+    renderCategoryMatrix(month, 'investments') +
+    recentPanel(month, 'investments') +
+    '<p class="report-note">Aporte não é despesa e resgate não é receita: aqui só movimentação de capital e rendimento.</p>';
+  pageShell(content);
+}
 function renderDashboard() {
   ensureDashboardStyles();
   const month = state.month;
   const year = month.slice(0, 4);
-  const pending = state.transactions.filter(t => t.status === 'pending').length;
+  if (state.view === 'casinha') return renderCasinhaDashboard(month);
+  if (state.view === 'investments') return renderInvestmentsDashboard(month);
   const personalMonth = itemsFor('personal', month);
-  const recent = state.transactions.filter(t => t.status === 'confirmed' && t.occurred_on?.startsWith(month)).slice(0, 8);
   const content =
-    (pending ? '<section class="dash-pending"><div><strong>' + pending + (pending === 1 ? ' lançamento aguardando revisão' : ' lançamentos aguardando revisão') + '</strong><div class="dash-note">Classifique para os números do painel ficarem completos.</div></div><button data-page="review" class="button primary">Revisar agora</button></section>' : '') +
+    pendingBanner() +
     renderHeroCards(month, year) +
     renderMonthComparison(month, year) +
-    renderCategoryMatrix(month) +
+    renderCategoryMatrix(month, 'personal') +
     '<div class="dash-cols">' + renderSpendingBreakdown(personalMonth) + renderOriginPanel(month) + '</div>' +
-    renderProvisionsPanel(month) +
-    '<section class="panel table-panel"><div class="panel-heading"><div><h2>Últimos lançamentos</h2><p>' + escapeHtml(periodLabel(month)) + ' · todas as unidades</p></div><button data-page="transactions" class="link-button">Ver todos →</button></div><div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição e categoria</th><th>Unidade</th><th>Situação</th><th class="right">Valor</th></tr></thead><tbody>' + renderRows(recent) + '</tbody></table></div></section>' +
-    '<p class="report-note">Sem controle de saldo de contas: transferências, reembolsos e ajustes ficam fora das receitas e despesas. Aporte não é despesa; rendimento e resgate aparecem no bloco de investimentos.</p>';
+    renderProvisionsPanel(month, 'personal') +
+    recentPanel(month, 'personal') +
+    '<p class="report-note">Sem controle de saldo de contas: transferências, reembolsos e ajustes ficam fora das receitas e despesas. Aporte não é despesa; rendimento e resgate aparecem no módulo Investimentos.</p>';
   pageShell(content);
 }
 function renderTransactions() {
@@ -518,7 +606,7 @@ function renderCategories() {
   const viewNames = { personal:'Pessoal', casinha:'Casinha', investments:'Investimentos', informational:'Informativo familiar' };
   const natureNames = { income:'Receita', expense:'Despesa', transfer:'Transferência', investment:'Investimento', reimbursement:'Reembolso', withdrawal:'Retirada', adjustment:'Ajuste', informational:'Informativo' };
   const categoryById = new Map(state.categories.map(c => [c.id,c]));
-  const groups = Object.entries(viewNames).map(([view,label]) => {
+  const groups = Object.entries(viewNames).filter(([view]) => view === state.view).map(([view,label]) => {
     const roots = state.categories.filter(c => c.reporting_view===view && !c.parent_category_id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
     if (!roots.length) return '';
     const rows = roots.map(parent => {
@@ -534,7 +622,7 @@ function renderCategories() {
     }).join('');
     return '<section class="category-view"><div class="category-view-title"><h2>' + label + '</h2><span>' + roots.length + ' grupos</span></div>' + rows + '</section>';
   }).join('');
-  const parentOptions = Object.entries(viewNames).map(([view,label]) => {
+  const parentOptions = Object.entries(viewNames).filter(([view]) => view === state.view).map(([view,label]) => {
     const roots = state.categories.filter(c => c.reporting_view===view && !c.parent_category_id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
     if (!roots.length) return '';
     const options = roots.map(root => '<option value="' + escapeHtml(root.id) + '">▾ ' + escapeHtml(root.name) + '</option>' + state.categories.filter(c => c.parent_category_id===root.id).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(child => '<option value="" disabled>　↳ ' + escapeHtml(child.name) + '</option>').join('')).join('');
@@ -543,7 +631,7 @@ function renderCategories() {
   const content = '<section class="panel category-create"><div class="panel-heading"><div><h2>Adicionar categoria</h2><p>As categorias são salvas no catálogo e mantêm os vínculos históricos.</p></div></div>' +
     '<form id="category-form" class="category-form">' +
     '<label>Nome<input name="name" required maxlength="120" placeholder="Ex.: Mercado"></label>' +
-    '<label>Visão<select name="reporting_view" required><option value="personal">Pessoal</option><option value="casinha">Casinha</option><option value="investments">Investimentos</option><option value="informational">Informativo familiar</option></select></label>' +
+    '<input type="hidden" name="reporting_view" value="' + escapeHtml(state.view) + '">' +
     '<label>Natureza<select name="nature" required><option value="expense">Despesa</option><option value="income">Receita</option><option value="reimbursement">Reembolso</option><option value="investment">Investimento</option><option value="withdrawal">Retirada</option><option value="transfer">Transferência</option><option value="adjustment">Ajuste</option><option value="informational">Informativo</option></select></label>' +
     '<label>Categoria principal (opcional)<select name="parent_category_id"><option value="">Criar como principal</option>' + parentOptions + '</select></label>' +
     '<label>Essencialidade<select name="is_essential"><option value="">Não definir</option><option value="true">Essencial</option><option value="false">Pode ser reduzida</option></select></label>' +
@@ -644,7 +732,7 @@ function renderImport(){
     pageShell('<section class="panel import-panel"><div class="panel-heading"><div><h2>Importar extrato CSV ou TSV</h2><p>O arquivo original será guardado em armazenamento privado no Supabase.</p></div></div><div class="import-tools"><label class="file-picker">Escolher arquivo<input id="import-file" type="file" accept=".csv,.tsv,.txt"></label><a class="button" href="data:text/csv;charset=utf-8,Data%3BDescri%C3%A7%C3%A3o%3BValor%0A" download="modelo_importacao.csv">Baixar arquivo base</a></div><p class="report-note">Use as colunas Data, Descrição e Valor; o sistema pergunta o formato e a unidade na importação. Prévia processada no navegador; só envia após confirmação. PDF, OFX e Excel entram em outra etapa.</p></section><section class="panel import-history"><div class="panel-heading"><div><h2>Histórico de importações</h2><p>'+state.importBatches.length+' lotes registrados</p></div></div><div class="batch-list">'+(history||'<div class="empty">Nenhuma importação registrada.</div>')+'</div></section>');
     return;
   }
-  const units=state.units.filter(u=>u.reporting_view!=='informational').map(u=>'<option value="'+escapeHtml(u.id)+'" '+(u.id===d.unitId?'selected':'')+'>'+escapeHtml(u.name)+'</option>').join('');
+  const units=state.units.filter(u=>u.reporting_view===state.view).map(u=>'<option value="'+escapeHtml(u.id)+'" '+(u.id===d.unitId?'selected':'')+'>'+escapeHtml(u.name)+'</option>').join('');
   if(!d.preparedRows){
     const opts=d.headers.map((h,i)=>'<option value="'+i+'">'+escapeHtml(h||('Coluna '+(i+1)))+'</option>').join('');
     const col=(n,l,i)=>'<label>'+l+'<select name="'+n+'">'+opts.replace('value="'+i+'"','value="'+i+'" selected')+'</select></label>';
@@ -657,7 +745,7 @@ function renderImport(){
 }
 async function downloadBatch(batchId){const batch=state.importBatches.find(x=>x.id===batchId);if(!batch?.storage_object_path){showMessage('Este lote não tem arquivo original no armazenamento.','error');return;}const {data,error}=await supabase.storage.from('financial-imports').download(batch.storage_object_path);if(error){showMessage('Não foi possível baixar o arquivo original.','error');return;}const url=URL.createObjectURL(data),anchor=document.createElement('a');anchor.href=url;anchor.download=batch.original_filename;document.body.appendChild(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);}
 async function openBatchReview(batchId){const rows=new Set(state.importSourceRows.filter(r=>r.import_batch_id===batchId).map(r=>r.id));const tx=state.transactions.find(t=>rows.has(t.source_row_id)&&t.status==='pending');if(!tx){showMessage('Este lote não tem lançamentos pendentes.','info');return;}const batch=state.importBatches.find(b=>b.id===batchId),unit=unitFor(tx);state.view=(unit?.reporting_view==='informational'?'personal':unit?.reporting_view)||state.view;if(state.view==='casinha')state.unitCode=unit?.code||'';state.month=tx.occurred_on.slice(0,7);state.reviewLimit=50;state.page='review';render();}
-async function loadImportFile(event){const file=event.target.files?.[0];if(!file)return;if(file.size>5*1024*1024){showMessage('Limite: 5 MB por arquivo CSV.','error');return;}if(!/\.(csv|tsv|txt)$/i.test(file.name)){showMessage('Escolha CSV ou TSV.','error');return;}try{const bytes=await file.arrayBuffer();let source;try{source=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{source=new TextDecoder('windows-1252').decode(bytes);}source=source.replace(/^\uFEFF/,'');const delimiter=detectDelimiter(source.split(/\r?\n/,1)[0]||''),parsed=parseDelimitedText(source,delimiter);if(parsed.length<2){showMessage('O arquivo precisa de cabeçalho e lançamentos.','error');return;}const headers=parsed[0].map(x=>String(x).trim()),rawRows=parsed.slice(1);if(rawRows.length>500){showMessage('Limite: 500 lançamentos por arquivo.','error');return;}const unit=state.units.find(u=>u.reporting_view===state.view)||state.units.find(u=>u.reporting_view!=='informational');state.importDraft={file,headers,rawRows,delimiter,unitId:unit?.id||'',unitName:unit?.name||'',guesses:{date:guessHeader(headers,['data','date']),description:guessHeader(headers,['descrição','descricao','histórico','historico','description','memo']),amount:guessHeader(headers,['valor','amount','value'])}};renderImport();}catch{showMessage('Não consegui ler o arquivo CSV/TSV.','error');}}
+async function loadImportFile(event){const file=event.target.files?.[0];if(!file)return;if(file.size>5*1024*1024){showMessage('Limite: 5 MB por arquivo CSV.','error');return;}if(!/\.(csv|tsv|txt)$/i.test(file.name)){showMessage('Escolha CSV ou TSV.','error');return;}try{const bytes=await file.arrayBuffer();let source;try{source=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{source=new TextDecoder('windows-1252').decode(bytes);}source=source.replace(/^\uFEFF/,'');const delimiter=detectDelimiter(source.split(/\r?\n/,1)[0]||''),parsed=parseDelimitedText(source,delimiter);if(parsed.length<2){showMessage('O arquivo precisa de cabeçalho e lançamentos.','error');return;}const headers=parsed[0].map(x=>String(x).trim()),rawRows=parsed.slice(1);if(rawRows.length>500){showMessage('Limite: 500 lançamentos por arquivo.','error');return;}const unit=state.units.find(u=>u.reporting_view===state.view);state.importDraft={file,headers,rawRows,delimiter,unitId:unit?.id||'',unitName:unit?.name||'',guesses:{date:guessHeader(headers,['data','date']),description:guessHeader(headers,['descrição','descricao','histórico','historico','description','memo']),amount:guessHeader(headers,['valor','amount','value'])}};renderImport();}catch{showMessage('Não consegui ler o arquivo CSV/TSV.','error');}}
 function buildImportPreview(){const data=new FormData(document.querySelector('.import-config')),dateCol=+data.get('date_col'),descCol=+data.get('description_col'),amountCol=+data.get('amount_col'),unit=state.units.find(u=>u.id===data.get('unit_id'));if(!unit){showMessage('Escolha a unidade financeira.','error');return;}const d=state.importDraft,mode=String(data.get('sign_mode'));d.preparedRows=d.rawRows.map((cells,i)=>{const date=parseCsvDate(cells[dateCol]),description=String(cells[descCol]||'').trim(),value=parseCsvAmount(cells[amountCol]),out=value===null?false:(mode==='card'?value>0:value<0),original={};d.headers.forEach((h,j)=>{const key=h||('Coluna '+(j+1));original[Object.hasOwn(original,key)?key+'_'+(j+1):key]=cells[j]??'';});return{row_number:i+2,original_line_text:cells.join(d.delimiter),original_data:original,occurred_on:date,description,amount:value===null?null:Math.round(Math.abs(value)*100)/100,direction:out?'outflow':'inflow',movement_kind:out?'expense':mode==='card'?'reimbursement':'income',error:!date||!description||value===null||value===0};});d.unitId=unit.id;d.unitName=unit.name;d.signMode=mode;d.sourceName=String(data.get('source_name')||'').trim();const dates=d.preparedRows.filter(r=>r.occurred_on).map(r=>r.occurred_on).sort();d.periodStart=dates[0];d.periodEnd=dates.at(-1);renderImport();}
 async function saveImport(){const d=state.importDraft;if(!d?.preparedRows||d.preparedRows.some(r=>r.error)){showMessage('Corrija as linhas inválidas.','error');return;}const button=document.querySelector('#save-import');if(button){button.disabled=true;button.textContent='Salvando…';}try{const digest=await crypto.subtle.digest('SHA-256',await d.file.arrayBuffer()),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');const {data:existing,error:check}=await supabase.from('import_batches').select('id,original_filename').eq('workspace_id',state.workspace.id).eq('file_sha256',hash).limit(1).maybeSingle();if(check)throw check;if(existing)throw new Error('Este arquivo já foi importado: '+existing.original_filename);d.fileSha=hash;d.batchId||=crypto.randomUUID();const name=d.file.name.replace(/[^\p{L}\p{N}._-]+/gu,'_').slice(-140)||'extrato.csv';d.storagePath=state.workspace.id+'/'+d.batchId+'/'+name;if(!d.uploaded){const {error}=await supabase.storage.from('financial-imports').upload(d.storagePath,d.file,{contentType:d.file.type||'text/csv',upsert:false});if(error)throw error;d.uploaded=true;}const unit=state.units.find(u=>u.id===d.unitId);const {error}=await supabase.rpc('import_financial_csv',{p_workspace_id:state.workspace.id,p_batch_id:d.batchId,p_original_filename:d.file.name,p_source_name:d.sourceName||null,p_storage_object_path:d.storagePath,p_file_sha256:d.fileSha,p_financial_unit_id:d.unitId,p_period_start:d.periodStart,p_period_end:d.periodEnd,p_metadata:{delimiter:d.delimiter,sign_mode:d.signMode,unit_code:unit?.code,headers:d.headers},p_rows:d.preparedRows.map(({error,...row})=>row)});if(error)throw error;state.view=(unit?.reporting_view==='informational'?'personal':unit?.reporting_view)||state.view;if(state.view==='casinha')state.unitCode=unit?.code||'';state.month=d.periodEnd?.slice(0,7)||state.month;state.reviewLimit=50;state.importDraft=null;state.page='review';await loadData();render();showMessage('Importação concluída. Lançamentos aguardam revisão.','success');}catch(error){if(button){button.disabled=false;button.textContent='Tentar novamente';}showMessage(error.message||'Falha ao importar.','error');}}
 function reviewMovementOptions(view,selected){
@@ -688,7 +776,7 @@ async function setCategoryEssentiality(id,value){
   await loadData();render();showMessage(value?'Categoria marcada como essencial.':'Categoria marcada como redutível.','success');
 }
 function renderReview(){
-  const all=state.transactions.filter(t=>t.status==='pending'),items=all.slice(0,state.reviewLimit);
+  const all=state.transactions.filter(t=>t.status==='pending'&&(()=>{const v=unitFor(t)?.reporting_view;return v===state.view||(state.view==='personal'&&v==='informational');})()),items=all.slice(0,state.reviewLimit);
   const essentiality=pendingEssentialityRows();
   const categoryById=new Map(state.categories.map(c=>[c.id,c]));
   const essentialityItems=essentiality.map(({category,total})=>{const root=category.parent_category_id?categoryById.get(category.parent_category_id):null;const name=root?root.name+' › '+category.name:category.name;return '<article class="review-item essentiality-review"><div class="review-entry"><div><strong>'+escapeHtml(name)+'</strong><p>Gastos do mês sem definição de essencialidade · '+money.format(total)+'</p></div><span class="status pending">A classificar</span></div><div class="review-controls essentiality-controls"><button class="button" data-essential-category="'+escapeHtml(category.id)+'" data-essential-value="true">Essencial</button><button class="button" data-essential-category="'+escapeHtml(category.id)+'" data-essential-value="false">Redutível</button></div></article>';}).join('');
@@ -752,10 +840,12 @@ document.addEventListener('submit', event => {
   if (event.target.matches('[data-edit-category-form]')) saveCategory(event);
 });
 document.addEventListener('click', async event => {
+  if (event.target.closest('#menu-toggle')) { state.menuOpen=!state.menuOpen; render(); return; }
+  if (event.target.closest('[data-action="close-menu"]')) { state.menuOpen=false; render(); return; }
   const viewButton=event.target.closest('[data-view]');
-  if (viewButton) { state.view=viewButton.dataset.view; state.page='dashboard'; if(state.view==='casinha'&&!state.unitCode) state.unitCode=state.units.find(u=>u.reporting_view==='casinha')?.code||''; render(); return; }
+  if (viewButton) { state.view=viewButton.dataset.view; state.page='dashboard'; state.menuOpen=false; state.importDraft=null; if(state.view==='casinha'&&!state.unitCode) state.unitCode=state.units.find(u=>u.reporting_view==='casinha')?.code||''; render(); return; }
   const pageButton=event.target.closest('[data-page]');
-  if (pageButton) { event.preventDefault(); state.page=pageButton.dataset.page; render(); return; }
+  if (pageButton) { event.preventDefault(); state.page=pageButton.dataset.page; state.menuOpen=false; render(); return; }
   if (event.target.closest('#sign-out')) { await supabase.auth.signOut(); state.session=null; state.workspace=null; renderLogin(); return; }
   if (event.target.closest('#retry')) { await startSession(state.session); return; }
   if (event.target.closest('#build-import-preview')) { buildImportPreview(); return; }
