@@ -273,7 +273,30 @@ function ensureDashboardStyles() {
     .provision-side{display:flex;gap:10px;align-items:center}
     .provision-badge{font-size:.75rem;font-weight:700;border-radius:99px;padding:3px 10px;background:#eef2ff;color:#3730a3}
     .provision-badge.done{background:#e7f7ec;color:#166534}
-    @media (max-width:640px){.dash-grid,.dash-cols{grid-template-columns:1fr}}
+
+    .dash-hero{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin-bottom:18px}
+    .dash-hero .dash-card{padding:20px}
+    .dash-hero .hero-main{background:linear-gradient(135deg,#14532d,#166534);color:#fff;border:none}
+    .dash-hero .hero-main .dash-sub{opacity:.85}
+    .dash-hero .hero-value{font-size:1.9rem;font-weight:800;letter-spacing:-.02em;line-height:1.1}
+    .dash-hero .hero-label{font-size:.82rem;text-transform:uppercase;letter-spacing:.08em;opacity:.75;margin-bottom:6px}
+    .dash-hero .hero-delta{font-size:.85rem;margin-top:8px;opacity:.9}
+    .dash-pos{color:#15803d}.dash-neg{color:#dc2626}
+    .hero-main .dash-pos,.hero-main .dash-neg{color:#fff}
+    .matrix-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+    .matrix{border-collapse:separate;border-spacing:0;width:100%;min-width:760px;font-size:.88rem;font-variant-numeric:tabular-nums}
+    .matrix th,.matrix td{padding:7px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--border,#f0f0f0)}
+    .matrix th:first-child,.matrix td:first-child{text-align:left;position:sticky;left:0;background:var(--surface,#fff);z-index:1;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+    .matrix thead th{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;opacity:.7;border-bottom:2px solid var(--border,#e6e6e6)}
+    .matrix .sel{background:rgba(22,101,52,.07);font-weight:700}
+    .matrix thead th.sel{background:rgba(22,101,52,.12);opacity:1}
+    .matrix tr.section td{font-weight:800;text-transform:uppercase;font-size:.75rem;letter-spacing:.08em;padding-top:16px;border-bottom:none}
+    .matrix tr.section.in td{color:#15803d}
+    .matrix tr.section.out td{color:#b45309}
+    .matrix tr.total td{font-weight:700;border-top:2px solid var(--border,#e6e6e6)}
+    .matrix tr.saldo td{font-weight:800;font-size:.98rem;background:rgba(22,101,52,.06);border-top:2px solid #166534;border-bottom:none}
+    .matrix td.zero{opacity:.3}
+    @media (max-width:640px){.dash-grid,.dash-cols,.dash-hero{grid-template-columns:1fr}}
   `;
   document.head.appendChild(style);
 }
@@ -281,32 +304,100 @@ function blockCard(title, subtitle, rows) {
   return '<article class="dash-card"><h2>' + escapeHtml(title) + '</h2><p class="dash-sub">' + escapeHtml(subtitle) + '</p>' +
     rows.map(([label, value, cls]) => '<div class="dash-row ' + (cls || '') + '"><span>' + escapeHtml(label) + '</span><strong>' + (typeof value === 'number' ? money.format(value) : escapeHtml(value)) + '</strong></div>').join('') + '</article>';
 }
-function renderBlockSummaries(month, year) {
-  const label = periodLabel(month);
+function monthKeys(month, count) {
+  const start = new Date(month + '-01T12:00:00');
+  const keys = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(start.getFullYear(), start.getMonth() - i, 1);
+    keys.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'));
+  }
+  return keys;
+}
+function signedClass(value) { return value > 0 ? 'dash-pos' : value < 0 ? 'dash-neg' : ''; }
+function renderHeroCards(month, year) {
   const personal = totalsFor(itemsFor('personal', month), 'personal');
-  const personalYear = totalsFor(itemsFor('personal', year), 'personal');
+  const saldo = personal.income - personal.expense;
+  const keys = monthKeys(month, 2);
+  const prev = totalsFor(itemsFor('personal', keys[0]), 'personal');
+  const prevSaldo = prev.income - prev.expense;
   const casinha = totalsFor(itemsFor('casinha', month), 'casinha');
-  const casinhaYear = totalsFor(itemsFor('casinha', year), 'casinha');
   const invest = totalsFor(itemsFor('investments', month), 'investments');
-  const investYear = totalsFor(itemsFor('investments', year), 'investments');
-  return '<section class="dash-grid">' +
-    blockCard('Pessoal', label, [
-      ['Receitas', personal.income], ['Despesas', personal.expense],
-      ['Resultado do mês', personal.income - personal.expense, 'total'],
-      ['Ano: receitas', personalYear.income, 'year'], ['Ano: despesas', personalYear.expense],
-      ['Ano: resultado', personalYear.income - personalYear.expense]
-    ]) +
-    blockCard('Casinha', label, [
-      ['Receitas', casinha.income], ['Despesas', casinha.expense],
-      ['Resultado do mês', casinha.income - casinha.expense, 'total'],
-      ['Ano: receitas', casinhaYear.income, 'year'], ['Ano: despesas', casinhaYear.expense],
-      ['Ano: resultado', casinhaYear.income - casinhaYear.expense]
-    ]) +
-    blockCard('Investimentos', label, [
-      ['Aportes', invest.expense], ['Rendimentos', invest.income], ['Resgates', invest.withdrawals, 'total'],
-      ['Ano: aportes', investYear.expense, 'year'], ['Ano: rendimentos', investYear.income], ['Ano: resgates', investYear.withdrawals]
-    ]) +
+  const expenses = itemsFor('personal', month).filter(t => t.status === 'confirmed' && t.direction === 'outflow' && ['expense','informational'].includes(t.movement_kind));
+  const card = expenses.filter(t => t.payment_origin === 'credit_card').reduce((a, t) => a + Number(t.amount), 0);
+  const debit = expenses.filter(t => t.payment_origin === 'debit_pix').reduce((a, t) => a + Number(t.amount), 0);
+  const delta = saldo - prevSaldo;
+  const hero = (label, value, sub, cls, valueCls) =>
+    '<article class="dash-card ' + (cls || '') + '"><div class="hero-label">' + escapeHtml(label) + '</div>' +
+    '<div class="hero-value ' + (valueCls || '') + '">' + money.format(value) + '</div>' +
+    '<div class="hero-delta">' + sub + '</div></article>';
+  return '<section class="dash-hero">' +
+    hero('Saldo do mês · Pessoal', saldo,
+      escapeHtml(periodLabel(month)) + ' · ' + (delta >= 0 ? '▲ ' : '▼ ') + money.format(Math.abs(delta)) + ' vs. mês anterior (' + money.format(prevSaldo) + ')',
+      'hero-main') +
+    hero('Entradas', personal.income, 'Salário líquido e demais receitas', '', 'dash-pos') +
+    hero('Saídas', personal.expense, 'Despesas confirmadas do mês', '', 'dash-neg') +
+    hero('Cartão × débito/Pix', card, 'no cartão · ' + money.format(debit) + ' em débito/Pix') +
+    hero('Casinha · resultado', casinha.income - casinha.expense,
+      money.format(casinha.income) + ' de locações · ' + money.format(casinha.expense) + ' de despesas e obra', '', signedClass(casinha.income - casinha.expense)) +
+    hero('Investimentos · CDB', invest.income - invest.expense + invest.withdrawals,
+      'Aportes ' + money.format(invest.expense) + ' · rendimentos ' + money.format(invest.income) + ' · resgates ' + money.format(invest.withdrawals), '', signedClass(invest.income - invest.expense + invest.withdrawals)) +
     '</section>';
+}
+function renderCategoryMatrix(month) {
+  const keys = monthKeys(month, 6);
+  const categories = new Map(state.categories.map(c => [c.id, c]));
+  const splitsByTransaction = new Map();
+  for (const split of state.splits) {
+    const list = splitsByTransaction.get(split.transaction_id) || [];
+    list.push(split);
+    splitsByTransaction.set(split.transaction_id, list);
+  }
+  const incomeRows = new Map(), expenseRows = new Map();
+  const totals = keys.map(() => ({ income: 0, expense: 0 }));
+  for (const t of state.transactions) {
+    if (t.status !== 'confirmed' || !['income','expense','informational'].includes(t.movement_kind)) continue;
+    const unitView = unitFor(t)?.reporting_view;
+    if (unitView !== 'personal' && unitView !== 'informational') continue;
+    const idx = keys.indexOf((t.occurred_on || '').slice(0, 7));
+    if (idx < 0) continue;
+    const isIn = t.direction === 'inflow';
+    if (!isIn && t.direction !== 'outflow') continue;
+    const rows = isIn ? incomeRows : expenseRows;
+    const splits = splitsByTransaction.get(t.id) || [];
+    if (!splits.length) {
+      const item = rows.get('Sem categoria') || { name: 'Sem categoria', values: keys.map(() => 0), total: 0 };
+      item.values[idx] += Number(t.amount); item.total += Number(t.amount); rows.set('Sem categoria', item);
+    }
+    for (const split of splits) {
+      const category = categories.get(split.financial_category_id);
+      const name = category ? category.name : 'Sem categoria';
+      const item = rows.get(name) || { name, values: keys.map(() => 0), total: 0 };
+      item.values[idx] += Number(split.amount || 0);
+      item.total += Number(split.amount || 0);
+      rows.set(name, item);
+    }
+    totals[idx][isIn ? 'income' : 'expense'] += Number(t.amount);
+  }
+  const monthName = key => new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' }).format(new Date(key + '-01T00:00:00Z')).replace('.', '');
+  const cell = (value, idx) => '<td class="' + (idx === keys.length - 1 ? 'sel ' : '') + (value === 0 ? 'zero' : '') + '">' + (value === 0 ? '—' : money.format(value)) + '</td>';
+  const section = (title, rows, cls) => {
+    const sorted = [...rows.values()].sort((a, b) => b.total - a.total);
+    if (!sorted.length) return '';
+    return '<tr class="section ' + cls + '"><td>' + escapeHtml(title) + '</td>' + keys.map(() => '<td></td>').join('') + '</tr>' +
+      sorted.map(item => '<tr><td title="' + escapeHtml(item.name) + '">' + escapeHtml(item.name) + '</td>' + item.values.map(cell).join('') + '</tr>').join('');
+  };
+  const totalRow = (label, field, cls) =>
+    '<tr class="' + cls + '"><td>' + escapeHtml(label) + '</td>' + totals.map((t, idx) => cell(t[field], idx)).join('') + '</tr>';
+  const saldoRow = '<tr class="saldo"><td>Saldo do mês</td>' + totals.map((t, idx) =>
+    '<td class="' + (idx === keys.length - 1 ? 'sel ' : '') + signedClass(t.income - t.expense) + '">' + money.format(t.income - t.expense) + '</td>').join('') + '</tr>';
+  return '<section class="panel"><div class="panel-heading"><div><h2>Categoria × mês</h2><p>Pessoal · últimos 6 meses até ' + escapeHtml(periodLabel(month)) + '</p></div></div>' +
+    '<div class="matrix-wrap"><table class="matrix"><thead><tr><th>Categoria</th>' +
+    keys.map((key, idx) => '<th class="' + (idx === keys.length - 1 ? 'sel' : '') + '">' + escapeHtml(monthName(key)) + '/' + key.slice(2, 4) + '</th>').join('') +
+    '</tr></thead><tbody>' +
+    section('Entradas', incomeRows, 'in') + totalRow('Total de entradas', 'income', 'total') +
+    section('Saídas', expenseRows, 'out') + totalRow('Total de saídas', 'expense', 'total') +
+    saldoRow +
+    '</tbody></table></div></section>';
 }
 function renderOriginPanel(month) {
   const expenses = itemsFor('personal', month).filter(t => t.status === 'confirmed' && t.direction === 'outflow' && ['expense','informational'].includes(t.movement_kind));
@@ -404,11 +495,11 @@ function renderDashboard() {
   const recent = state.transactions.filter(t => t.status === 'confirmed' && t.occurred_on?.startsWith(month)).slice(0, 8);
   const content =
     (pending ? '<section class="dash-pending"><div><strong>' + pending + (pending === 1 ? ' lançamento aguardando revisão' : ' lançamentos aguardando revisão') + '</strong><div class="dash-note">Classifique para os números do painel ficarem completos.</div></div><button data-page="review" class="button primary">Revisar agora</button></section>' : '') +
-    renderBlockSummaries(month, year) +
+    renderHeroCards(month, year) +
     renderMonthComparison(month, year) +
+    renderCategoryMatrix(month) +
     '<div class="dash-cols">' + renderSpendingBreakdown(personalMonth) + renderOriginPanel(month) + '</div>' +
     renderProvisionsPanel(month) +
-    '<section class="panel chart-panel"><div class="panel-heading"><div><h2>Pessoal ao longo do tempo</h2><p>Últimos seis meses • valores confirmados</p></div><div class="legend"><span><i class="dot blue"></i>Receitas</span><span><i class="dot coral"></i>Despesas</span></div></div>' + renderBars('personal') + '</section>' +
     '<section class="panel table-panel"><div class="panel-heading"><div><h2>Últimos lançamentos</h2><p>' + escapeHtml(periodLabel(month)) + ' · todas as unidades</p></div><button data-page="transactions" class="link-button">Ver todos →</button></div><div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição e categoria</th><th>Unidade</th><th>Situação</th><th class="right">Valor</th></tr></thead><tbody>' + renderRows(recent) + '</tbody></table></div></section>' +
     '<p class="report-note">Sem controle de saldo de contas: transferências, reembolsos e ajustes ficam fora das receitas e despesas. Aporte não é despesa; rendimento e resgate aparecem no bloco de investimentos.</p>';
   pageShell(content);
