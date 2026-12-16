@@ -228,6 +228,41 @@ function pageShell(content) {
     '<div class="sidebar-bottom"><div class="user-chip"><span class="avatar">' + escapeHtml(state.session.user.email?.slice(0,1).toUpperCase() || 'H') + '</span><span>' + escapeHtml(state.session.user.email || '') + '</span></div><button id="sign-out" class="sign-out">Sair</button></div></aside>' +
     '<main class="main"><header class="topbar"><button id="menu-toggle" class="menu-toggle" aria-label="Abrir ou fechar menu" aria-expanded="' + state.menuOpen + '">☰</button><div><p class="eyebrow">' + escapeHtml(moduleLabel.toUpperCase()) + '</p><h1>' + escapeHtml(title) + '</h1></div><div class="topbar-actions"><label class="month-control">Período<input id="month" type="month" value="' + escapeHtml(state.month) + '"></label><button data-page="new-transaction" class="button primary">+ Novo lançamento</button></div></header><div id="notice" class="notice"></div>' + content + '</main></div>';
 }
+// Essencialidade padrao por nome de categoria (categorias do Minhas Economias
+// entraram sem is_essential). Valor gravado na categoria sempre vence o mapa.
+const ESSENTIAL_CATEGORIES = new Set([
+  'moradia','aluguel','condominio','luz','gas','internet','celular','casa',
+  'manutencao da casa','empregada domestica','lavanderia',
+  'alimentacao','supermercado','mercado','feira','acougue','padaria',
+  'transporte','combustivel','pedagio','estacionamento','metro/onibus','uber',
+  'manutencao do carro','seguro do carro','ipva',
+  'saude','plano de saude','farmacia','medico','dentista',
+  'educacao','faculdade','fies','fies e unicesumar',
+  'impostos e taxas','impostos','iof','tarifas bancarias',
+  'consorcio','juros de emprestimo','trabalho','pet shop','mae',
+  'despesas casinha','material / obra','material/obra','obra casinha'
+]);
+const ADJUSTABLE_CATEGORIES = new Set([
+  'lazer','viagens','compras','assinaturas','tv por assinatura','restaurante',
+  'bar/balada','cafe/lanches','almoco','guloseimas','passeios',
+  'cinema/teatro/show','futebol','hobbies','academia',
+  'roupas e calcados','acessorios','eletronicos','perfumaria',
+  'salao de beleza','presentes','moveis e decoracao','utensilios domesticos',
+  'livraria','lavagem do carro','multas de transito','anuidade cartao','doacoes'
+]);
+function normalizeCategoryName(name) {
+  return String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+function essentialityFor(category, root) {
+  const stored = category?.is_essential ?? root?.is_essential;
+  if (stored === true || stored === false) return stored;
+  for (const candidate of [category, root]) {
+    const name = normalizeCategoryName(candidate?.name);
+    if (ESSENTIAL_CATEGORIES.has(name)) return true;
+    if (ADJUSTABLE_CATEGORIES.has(name)) return false;
+  }
+  return null;
+}
 function renderSpendingBreakdown(items) {
   const categories = new Map(state.categories.map(c => [c.id,c]));
   const grouped = new Map();
@@ -249,7 +284,7 @@ function renderSpendingBreakdown(items) {
       const item = grouped.get(root.id) || {name:root.name,total:0};
       item.total += value;
       grouped.set(root.id,item);
-      const essentiality = category.is_essential ?? root.is_essential;
+      const essentiality = essentialityFor(category, root);
       if (essentiality === true) essential += value;
       else if (essentiality === false) adjustable += value;
       else unclassified += value;
@@ -258,9 +293,9 @@ function renderSpendingBreakdown(items) {
   const rows = [...grouped.values()].sort((a,b)=>b.total-a.total);
   const max = Math.max(1,...rows.map(x=>x.total));
   const rowHtml = rows.slice(0,6).map(x=>'<div class="spending-row"><div class="spending-label"><strong>'+escapeHtml(x.name)+'</strong><span>'+money.format(x.total)+'</span></div><div class="spending-track"><i style="width:'+Math.max(2,x.total/max*100)+'%"></i></div></div>').join('');
-  return '<section class="panel spending-panel"><div class="panel-heading"><div><h2>Gastos por categoria</h2><p>Despesas confirmadas · '+escapeHtml(periodLabel(state.month))+'</p></div></div>'+(rowHtml?'<div class="spending-content"><div class="spending-list">'+rowHtml+'</div><div class="essentiality-summary"><span><i class="essential-dot"></i><b>Essenciais</b><strong>'+money.format(essential)+'</strong></span><span><i class="adjustable-dot"></i><b>Redutíveis</b><strong>'+money.format(adjustable)+'</strong></span><span><i class="unclassified-dot"></i><b>A classificar</b><strong>'+money.format(unclassified)+'</strong></span></div></div>':'<div class="empty">Ainda não há despesas confirmadas com categoria neste período.</div>')+'</section>';
+  return '<section class="panel spending-panel"><div class="panel-heading"><div><h2>Gastos por categoria</h2><p>Despesas confirmadas · '+escapeHtml(periodLabel(state.month))+'</p></div></div>'+(rowHtml?'<div class="spending-content"><div class="spending-list">'+rowHtml+'</div><div class="essentiality-summary">'+[['essential-dot','Essenciais',essential],['adjustable-dot','Redut\u00edveis',adjustable],['unclassified-dot','A classificar',unclassified]].filter(([, , value]) => value > 0).map(([dot,label,value]) => '<span><i class="'+dot+'"></i><b>'+label+'</b><strong>'+money.format(value)+'</strong></span>').join('')+'</div></div>':'<div class="empty">Ainda não há despesas confirmadas com categoria neste período.</div>')+'</section>';
 }
-// ---------- Painel financeiro (visão única de comando) ----------
+// ---------- Painel financeiro ----------
 // Estilos do painel ficam embutidos aqui porque o snapshot local não traz
 // src/styles.css; assim o commit não sobrescreve o CSS real do repositório.
 function ensureDashboardStyles() {
@@ -501,7 +536,7 @@ function renderProvisionsPanel(month, view = state.view) {
     ? '<p class="dash-note">Total previsto do mês: <strong>' + money.format(totalOut) + '</strong> em saídas' + (totalIn > 0 ? ' e <strong>' + money.format(totalIn) + '</strong> em entradas' : '') + '. Provisão é previsão ajustável: o valor real entra no lançamento.</p>'
     : '';
   return '<section class="panel"><div class="panel-heading"><div><h2>Provisões recorrentes</h2><p>O que o mês já sabe que tem para pagar · ' + escapeHtml(periodLabel(month)) + '</p></div></div>' +
-    (rows || '<div class="empty">Nenhuma provisão recorrente cadastrada ainda.</div>') + totals + '</section>';
+    (rows || '<div class="empty">Nenhuma provisão recorrente cadastrada para ' + escapeHtml(labelView[view] || view) + ' ainda.</div>') + totals + '</section>';
 }
 function renderMonthComparison(month, year) {
   const currentMonth = Number(month.slice(5, 7));
@@ -572,6 +607,7 @@ function renderInvestmentsDashboard(month) {
     heroCard('Resgates', totals.withdrawals, 'Dinheiro que saiu da reserva', '') +
     '</section>' +
     renderCategoryMatrix(month, 'investments') +
+    renderProvisionsPanel(month, 'investments') +
     recentPanel(month, 'investments') +
     '<p class="report-note">Aporte não é despesa e resgate não é receita: aqui só movimentação de capital e rendimento.</p>';
   pageShell(content);
@@ -605,7 +641,7 @@ function activeCategories(view) {
     (!c.parent_category_id || byId.get(c.parent_category_id)?.is_active));
 }
 function renderCategories() {
-  const viewNames = { personal:'Pessoal', casinha:'Casinha', investments:'Investimentos', informational:'Informativo familiar' };
+  const viewNames = { personal:'Pessoal', casinha:'Casinha', investments:'Investimentos', informational:'Pessoal' };
   const natureNames = { income:'Receita', expense:'Despesa', transfer:'Transferência', investment:'Investimento', reimbursement:'Reembolso', withdrawal:'Retirada', adjustment:'Ajuste', informational:'Informativo' };
   const categoryById = new Map(state.categories.map(c => [c.id,c]));
   const groups = Object.entries(viewNames).filter(([view]) => view === state.view).map(([view,label]) => {
@@ -634,7 +670,7 @@ function renderCategories() {
     '<form id="category-form" class="category-form">' +
     '<label>Nome<input name="name" required maxlength="120" placeholder="Ex.: Mercado"></label>' +
     '<input type="hidden" name="reporting_view" value="' + escapeHtml(state.view) + '">' +
-    '<label>Natureza<select name="nature" required><option value="expense">Despesa</option><option value="income">Receita</option><option value="reimbursement">Reembolso</option><option value="investment">Investimento</option><option value="withdrawal">Retirada</option><option value="transfer">Transferência</option><option value="adjustment">Ajuste</option><option value="informational">Informativo</option></select></label>' +
+    '<label>Natureza<select name="nature" required><option value="expense">Despesa</option><option value="income">Receita</option><option value="reimbursement">Reembolso</option><option value="investment">Investimento</option><option value="withdrawal">Retirada</option><option value="transfer">Transferência</option><option value="adjustment">Ajuste</option></select></label>' +
     '<label>Categoria principal (opcional)<select name="parent_category_id"><option value="">Criar como principal</option>' + parentOptions + '</select></label>' +
     '<label>Essencialidade<select name="is_essential"><option value="">Não definir</option><option value="true">Essencial</option><option value="false">Pode ser reduzida</option></select></label>' +
     '<div class="form-actions"><button class="button primary" type="submit">Adicionar ao catálogo</button></div></form></section>' +
@@ -650,7 +686,7 @@ async function createCategory(event) {
   const parentId = String(form.get('parent_category_id') || '');
   const parent = parentId ? state.categories.find(c => c.id===parentId) : null;
   if (parent && (parent.reporting_view!==view || parent.nature!==nature)) {
-    showMessage('A categoria principal precisa ter a mesma visão e natureza.', 'error');
+    showMessage('A categoria principal precisa ser do mesmo módulo e da mesma natureza.', 'error');
     return;
   }
   const essential = String(form.get('is_essential') || '');
@@ -752,12 +788,11 @@ function buildImportPreview(){const data=new FormData(document.querySelector('.i
 async function saveImport(){const d=state.importDraft;if(!d?.preparedRows||d.preparedRows.some(r=>r.error)){showMessage('Corrija as linhas inválidas.','error');return;}const button=document.querySelector('#save-import');if(button){button.disabled=true;button.textContent='Salvando…';}try{const digest=await crypto.subtle.digest('SHA-256',await d.file.arrayBuffer()),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');const {data:existing,error:check}=await supabase.from('import_batches').select('id,original_filename').eq('workspace_id',state.workspace.id).eq('file_sha256',hash).limit(1).maybeSingle();if(check)throw check;if(existing)throw new Error('Este arquivo já foi importado: '+existing.original_filename);d.fileSha=hash;d.batchId||=crypto.randomUUID();const name=d.file.name.replace(/[^\p{L}\p{N}._-]+/gu,'_').slice(-140)||'extrato.csv';d.storagePath=state.workspace.id+'/'+d.batchId+'/'+name;if(!d.uploaded){const {error}=await supabase.storage.from('financial-imports').upload(d.storagePath,d.file,{contentType:d.file.type||'text/csv',upsert:false});if(error)throw error;d.uploaded=true;}const unit=state.units.find(u=>u.id===d.unitId);const {error}=await supabase.rpc('import_financial_csv',{p_workspace_id:state.workspace.id,p_batch_id:d.batchId,p_original_filename:d.file.name,p_source_name:d.sourceName||null,p_storage_object_path:d.storagePath,p_file_sha256:d.fileSha,p_financial_unit_id:d.unitId,p_period_start:d.periodStart,p_period_end:d.periodEnd,p_metadata:{delimiter:d.delimiter,sign_mode:d.signMode,unit_code:unit?.code,headers:d.headers},p_rows:d.preparedRows.map(({error,...row})=>row)});if(error)throw error;state.view=(unit?.reporting_view==='informational'?'personal':unit?.reporting_view)||state.view;if(state.view==='casinha')state.unitCode=unit?.code||'';state.month=d.periodEnd?.slice(0,7)||state.month;state.reviewLimit=50;state.importDraft=null;state.page='review';await loadData();render();showMessage('Importação concluída. Lançamentos aguardam revisão.','success');}catch(error){if(button){button.disabled=false;button.textContent='Tentar novamente';}showMessage(error.message||'Falha ao importar.','error');}}
 function reviewMovementOptions(view,selected){
   const base=view==='investments'?[['investment_contribution','Aporte'],['investment_withdrawal','Resgate'],['investment_income','Rendimento']]:view==='casinha'?[['income','Receita'],['expense','Despesa'],['reimbursement','Reembolso']]:[['income','Receita'],['expense','Despesa'],['reimbursement','Reembolso']];
-  const options=[...base,['transfer','Transferência'],['adjustment','Ajuste'],['informational','Informativo']];
+  const options=[...base,['transfer','Transferência'],['adjustment','Ajuste']];
   const nature={income:'income',expense:'expense',reimbursement:'reimbursement',business_withdrawal:'withdrawal',investment_contribution:'investment',investment_withdrawal:'investment',investment_income:'investment',transfer:'transfer',adjustment:'adjustment',informational:'informational'};
   return options.filter(([kind])=>state.categories.some(c=>c.reporting_view===view&&c.nature===nature[kind]&&c.is_active)).map(([v,l])=>'<option value="'+v+'" '+(v===selected?'selected':'')+'>'+l+'</option>').join('');
 }
 function pendingEssentialityRows(){
-  if (state.view !== 'personal') return [];
   const categories=new Map(state.categories.map(c=>[c.id,c]));
   const totals=new Map();
   for (const tx of getPeriodItems(state.month)) {
@@ -766,7 +801,7 @@ function pendingEssentialityRows(){
       const category=categories.get(split.financial_category_id);
       if (!category) continue;
       const root=category.parent_category_id?categories.get(category.parent_category_id):category;
-      if ((category.is_essential ?? root?.is_essential) !== null && (category.is_essential ?? root?.is_essential) !== undefined) continue;
+      if (essentialityFor(category, root) !== null) continue;
       const current=totals.get(category.id)||{category,total:0}; current.total+=Number(split.amount||0); totals.set(category.id,current);
     }
   }
@@ -784,7 +819,7 @@ function renderReview(){
   const essentialityItems=essentiality.map(({category,total})=>{const root=category.parent_category_id?categoryById.get(category.parent_category_id):null;const name=root?root.name+' › '+category.name:category.name;return '<article class="review-item essentiality-review"><div class="review-entry"><div><strong>'+escapeHtml(name)+'</strong><p>Gastos do mês sem definição de essencialidade · '+money.format(total)+'</p></div><span class="status pending">A classificar</span></div><div class="review-controls essentiality-controls"><button class="button" data-essential-category="'+escapeHtml(category.id)+'" data-essential-value="true">Essencial</button><button class="button" data-essential-category="'+escapeHtml(category.id)+'" data-essential-value="false">Redutível</button></div></article>';}).join('');
   const rows=items.map(t=>{const unit=unitFor(t),cats=unit?activeCategories(unit.reporting_view):[],opts=cats.map(x=>{const parent=x.parent_category_id?state.categories.find(p=>p.id===x.parent_category_id):null;return '<option value="'+escapeHtml(x.id)+'">'+escapeHtml(parent?parent.name+' › '+x.name:x.name)+'</option>';}).join('');return '<article class="review-item"><div class="review-entry"><div><strong>'+escapeHtml(t.description)+'</strong><p>'+formatDate(t.occurred_on)+' · '+escapeHtml(unit?.name||'—')+' · '+money.format(Number(t.amount))+'</p></div><span class="status pending">Pendente</span></div><div class="review-controls"><label>Tipo<select data-review-kind="'+escapeHtml(t.id)+'">'+reviewMovementOptions(unit?.reporting_view,t.movement_kind)+'</select></label><label>Categoria<select data-review-category="'+escapeHtml(t.id)+'"><option value="">Escolha uma categoria</option>'+opts+'</select></label><button class="button primary" data-approve-transaction="'+escapeHtml(t.id)+'">Confirmar</button></div></article>';}).join('');
   const more=all.length>items.length?'<div class="form-actions"><button id="more-review" class="button">Mostrar mais</button></div>':'';
-  pageShell('<section class="panel"><div class="panel-heading"><div><h2>Classificação de categorias</h2><p>Defina se os gastos são essenciais ou podem ser reduzidos. A escolha vale para todos os lançamentos dessa categoria.</p></div></div><div class="review-list">'+(essentialityItems||'<div class="empty">Nenhuma categoria precisa dessa definição neste mês.</div>')+'</div></section><section class="panel"><div class="panel-heading"><div><h2>'+all.length+' lançamentos precisam de revisão</h2><p>Escolha tipo e categoria antes de confirmar. Reembolsos ficam fora de receitas e faturamento.</p></div></div><div class="review-list">'+(rows||'<div class="empty">Nenhum lançamento pendente.</div>')+more+'</div></section>');
+  pageShell('<section class="panel"><div class="panel-heading"><div><h2>Classificação de categorias</h2><p>Defina se os gastos são essenciais ou podem ser reduzidos. A escolha vale para todos os lançamentos dessa categoria.</p></div></div><div class="review-list">'+(essentialityItems||'<div class="empty">Nenhuma categoria precisa dessa definição neste mês.</div>')+'</div></section><section class="panel"><div class="panel-heading"><div><h2>'+all.length+' lançamentos precisam de revisão</h2><p>Escolha tipo e categoria antes de confirmar. Reembolsos ficam fora de receitas e despesas.</p></div></div><div class="review-list">'+(rows||'<div class="empty">Nenhum lançamento pendente.</div>')+more+'</div></section>');
 }
 
 function render() {
